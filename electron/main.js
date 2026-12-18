@@ -422,8 +422,8 @@ ipcMain.handle('settings:open', () => {
 });
 
 ipcMain.handle('media:pick', async () => {
-  const owner = settingsWin && !settingsWin.isDestroyed() ? settingsWin : undefined;
-  const result = await dialog.showOpenDialog(owner, {
+  const owner = settingsWin && !settingsWin.isDestroyed() ? settingsWin : null;
+  const openOptions = {
     title: '选择桌宠形象',
     properties: ['openFile'],
     filters: [
@@ -431,7 +431,10 @@ ipcMain.handle('media:pick', async () => {
       { name: '视频（Live 图）', extensions: ['mp4', 'webm', 'mov', 'm4v'] },
       { name: '所有文件', extensions: ['*'] }
     ]
-  });
+  };
+  const result = owner
+    ? await dialog.showOpenDialog(owner, openOptions)
+    : await dialog.showOpenDialog(openOptions);
   if (result.canceled || !result.filePaths.length) return buildState();
 
   const source = result.filePaths[0];
