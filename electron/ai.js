@@ -87,7 +87,6 @@ async function generateCompliment(ai, recent = []) {
     body: JSON.stringify({
       model: ai.model || 'gpt-4o-mini',
       temperature: 1.1,
-      max_tokens: 120,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: buildUserPrompt(recent) }

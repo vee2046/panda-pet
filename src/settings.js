@@ -56,6 +56,7 @@ function applyState(next) {
     previous.mediaUrl !== next.mediaUrl ||
     previous.config.media.type !== next.config.media.type;
   state = next;
+  if (mediaChanged) clearTimeout(mediaSaveTimer);
 
   els.version.textContent = `v${next.version}`;
   els.aboutVersion.textContent = `v${next.version}`;
