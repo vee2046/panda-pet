@@ -1,0 +1,322 @@
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  nav: $('nav'),
+  version: $('version'),
+  cropFrame: $('cropFrame'),
+  cropContent: $('cropContent'),
+  cropTip: $('cropTip'),
+  zoom: $('zoom'),
+  zoomValue: $('zoomValue'),
+  resetCrop: $('resetCrop'),
+  pickMedia: $('pickMedia'),
+  resetMedia: $('resetMedia'),
+  mediaMeta: $('mediaMeta'),
+  widthInput: $('widthInput'),
+  heightInput: $('heightInput'),
+  widthRange: $('widthRange'),
+  aiEnabled: $('aiEnabled'),
+  interval: $('interval'),
+  apiUrl: $('apiUrl'),
+  apiKey: $('apiKey'),
+  toggleKey: $('toggleKey'),
+  model: $('model'),
+  testAi: $('testAi'),
+  sayNow: $('sayNow'),
+  testResult: $('testResult'),
+  openRepo: $('openRepo'),
+  dataDir: $('dataDir'),
+  aboutVersion: $('aboutVersion')
+};
+
+const MIN_WIDTH = 210;
+const MAX_WIDTH = 1050;
+const RATIO = 300 / 350;
+
+let state = null;
+let mediaDraft = { scale: 1, offsetX: 0, offsetY: 0 };
+let cropDrag = null;
+let mediaSaveTimer = null;
+let sizeSaveTimer = null;
+let aiSaveTimer = null;
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+/* ------------------------------------------------ 状态同步 */
+
+function applyState(next) {
+  if (!next) return;
+  const previous = state;
+  const mediaChanged =
+    !previous ||
+    previous.mediaUrl !== next.mediaUrl ||
+    previous.config.media.type !== next.config.media.type;
+  state = next;
+
+  els.version.textContent = `v${next.version}`;
+  els.aboutVersion.textContent = `v${next.version}`;
+  els.dataDir.textContent = next.dataDir;
+
+  syncSizeFields();
+  syncAiFields();
+  if (mediaChanged) renderPreview();
+}
+
+function syncSizeFields() {
+  const { width, height } = state.config.window;
+  if (document.activeElement !== els.widthInput) els.widthInput.value = String(width);
+  els.heightInput.value = String(height);
+  els.widthRange.value = String(width);
+}
+
+function syncAiFields() {
+  const ai = state.config.ai;
+  els.aiEnabled.checked = ai.enabled;
+  if (document.activeElement !== els.interval) els.interval.value = String(ai.intervalMinutes);
+  if (document.activeElement !== els.apiUrl) els.apiUrl.value = ai.baseUrl;
+  if (document.activeElement !== els.apiKey) els.apiKey.value = ai.apiKey;
+  if (document.activeElement !== els.model) els.model.value = ai.model;
+}
+
+/* ------------------------------------------------ 形象预览 */
+
+function renderPreview() {
+  const media = state.config.media;
+  const builtin = media.type === 'builtin' || !state.mediaUrl;
+
+  els.cropFrame.classList.toggle('is-builtin', builtin);
+  els.zoom.disabled = builtin;
+  els.resetCrop.disabled = builtin;
+  els.cropTip.textContent = builtin ? '这是默认的熊猫崽崽，换一张图片试试' : '拖动画面调整位置 · 滚轮缩放';
+
+  if (builtin) {
+    els.cropContent.innerHTML = `<div class="builtin">${window.PANDA_SVG}</div>`;
+  } else if (media.type === 'video') {
+    els.cropContent.innerHTML = `<video class="media" src="${state.mediaUrl}" autoplay loop muted playsinline></video>`;
+  } else {
+    els.cropContent.innerHTML = `<img class="media" src="${state.mediaUrl}" alt="桌宠形象预览" />`;
+  }
+
+  mediaDraft = { scale: media.scale, offsetX: media.offsetX, offsetY: media.offsetY };
+  els.zoom.value = String(mediaDraft.scale);
+  applyCropTransform();
+  updateMediaMeta();
+}
+
+function applyCropTransform() {
+  els.cropContent.style.setProperty('--s', String(mediaDraft.scale));
+  els.cropContent.style.setProperty('--ox', String(mediaDraft.offsetX));
+  els.cropContent.style.setProperty('--oy', String(mediaDraft.offsetY));
+  els.zoom.value = String(mediaDraft.scale);
+  els.zoomValue.textContent = `${mediaDraft.scale.toFixed(2)}×`;
+}
+
+function clampCrop() {
+  const limit = (mediaDraft.scale - 1) / 2;
+  mediaDraft.offsetX = clamp(mediaDraft.offsetX, -limit, limit);
+  mediaDraft.offsetY = clamp(mediaDraft.offsetY, -limit, limit);
+}
+
+function updateMediaMeta() {
+  const media = state.config.media;
+  if (media.type === 'builtin') {
+    els.mediaMeta.textContent = '当前使用：内置大熊猫幼崽 · 画面比例 7 : 6';
+    return;
+  }
+  const kind = media.type === 'video' ? '动态视频' : '图片 / 动图';
+  els.mediaMeta.textContent = `当前使用：${media.file} · ${kind} · 画面比例 7 : 6`;
+}
+
+function saveMediaSoon() {
+  clearTimeout(mediaSaveTimer);
+  mediaSaveTimer = setTimeout(async () => {
+    state = await window.petApi.saveSettings({
+      media: {
+        scale: mediaDraft.scale,
+        offsetX: mediaDraft.offsetX,
+        offsetY: mediaDraft.offsetY
+      }
+    });
+    updateMediaMeta();
+  }, 160);
+}
+
+/* ------------------------------------------------ 拖动裁切 */
+
+els.cropFrame.addEventListener('pointerdown', (event) => {
+  if (els.cropFrame.classList.contains('is-builtin') || event.button !== 0) return;
+  els.cropFrame.setPointerCapture(event.pointerId);
+  cropDrag = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    offsetX: mediaDraft.offsetX,
+    offsetY: mediaDraft.offsetY
+  };
+  els.cropFrame.classList.add('is-dragging');
+});
+
+els.cropFrame.addEventListener('pointermove', (event) => {
+  if (!cropDrag || event.pointerId !== cropDrag.id) return;
+  const rect = els.cropFrame.getBoundingClientRect();
+  const limit = (mediaDraft.scale - 1) / 2;
+  mediaDraft.offsetX = clamp(cropDrag.offsetX + (event.clientX - cropDrag.x) / rect.width, -limit, limit);
+  mediaDraft.offsetY = clamp(cropDrag.offsetY + (event.clientY - cropDrag.y) / rect.height, -limit, limit);
+  applyCropTransform();
+});
+
+function endCropDrag() {
+  if (!cropDrag) return;
+  cropDrag = null;
+  els.cropFrame.classList.remove('is-dragging');
+  saveMediaSoon();
+}
+
+els.cropFrame.addEventListener('pointerup', endCropDrag);
+els.cropFrame.addEventListener('pointercancel', endCropDrag);
+els.cropFrame.addEventListener('wheel', (event) => {
+  if (els.cropFrame.classList.contains('is-builtin')) return;
+  event.preventDefault();
+  const step = event.deltaY > 0 ? -0.06 : 0.06;
+  mediaDraft.scale = clamp(mediaDraft.scale + step, 1, 4);
+  clampCrop();
+  applyCropTransform();
+  saveMediaSoon();
+}, { passive: false });
+
+els.zoom.addEventListener('input', () => {
+  mediaDraft.scale = clamp(Number(els.zoom.value) || 1, 1, 4);
+  clampCrop();
+  applyCropTransform();
+  saveMediaSoon();
+});
+
+els.resetCrop.addEventListener('click', () => {
+  mediaDraft = { scale: 1, offsetX: 0, offsetY: 0 };
+  applyCropTransform();
+  saveMediaSoon();
+});
+
+els.pickMedia.addEventListener('click', async () => {
+  const next = await window.petApi.pickMedia();
+  applyState(next);
+});
+
+els.resetMedia.addEventListener('click', async () => {
+  const next = await window.petApi.resetMedia();
+  applyState(next);
+});
+
+/* ------------------------------------------------ 尺寸 */
+
+function commitWidth(raw) {
+  const width = clamp(Math.round(Number(raw) || 350), MIN_WIDTH, MAX_WIDTH);
+  els.widthInput.value = String(width);
+  els.widthRange.value = String(width);
+  els.heightInput.value = String(Math.round(width * RATIO));
+  clearTimeout(sizeSaveTimer);
+  sizeSaveTimer = setTimeout(async () => {
+    state = await window.petApi.saveSettings({ window: { width } });
+    syncSizeFields();
+  }, 140);
+}
+
+els.widthInput.addEventListener('change', () => commitWidth(els.widthInput.value));
+els.widthInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') commitWidth(els.widthInput.value);
+});
+els.widthRange.addEventListener('input', () => commitWidth(els.widthRange.value));
+
+document.querySelectorAll('.chip[data-width]').forEach((chip) => {
+  chip.addEventListener('click', () => commitWidth(chip.dataset.width));
+});
+
+/* ------------------------------------------------ 暖心话 */
+
+function saveAiSoon() {
+  clearTimeout(aiSaveTimer);
+  aiSaveTimer = setTimeout(async () => {
+    state = await window.petApi.saveSettings({
+      ai: {
+        enabled: els.aiEnabled.checked,
+        intervalMinutes: clamp(Math.round(Number(els.interval.value) || 30), 1, 240),
+        baseUrl: els.apiUrl.value.trim(),
+        apiKey: els.apiKey.value.trim(),
+        model: els.model.value.trim() || 'gpt-4o-mini'
+      }
+    });
+    syncAiFields();
+  }, 420);
+}
+
+els.aiEnabled.addEventListener('change', saveAiSoon);
+els.interval.addEventListener('change', saveAiSoon);
+els.apiUrl.addEventListener('input', saveAiSoon);
+els.apiKey.addEventListener('input', saveAiSoon);
+els.model.addEventListener('input', saveAiSoon);
+
+els.toggleKey.addEventListener('click', () => {
+  const visible = els.apiKey.type === 'text';
+  els.apiKey.type = visible ? 'password' : 'text';
+  els.toggleKey.textContent = visible ? '显示' : '隐藏';
+});
+
+els.testAi.addEventListener('click', async () => {
+  els.testAi.disabled = true;
+  els.testResult.className = 'test-result';
+  els.testResult.textContent = '正在请求接口…';
+  try {
+    const result = await window.petApi.testAi({
+      enabled: true,
+      baseUrl: els.apiUrl.value.trim(),
+      apiKey: els.apiKey.value.trim(),
+      model: els.model.value.trim() || 'gpt-4o-mini'
+    });
+    if (result && result.ok) {
+      els.testResult.className = 'test-result ok';
+      els.testResult.textContent = `成功：「${result.text}」`;
+    } else {
+      els.testResult.className = 'test-result err';
+      els.testResult.textContent = `失败：${(result && result.error) || '未知错误'}`;
+    }
+  } finally {
+    els.testAi.disabled = false;
+  }
+});
+
+els.sayNow.addEventListener('click', async () => {
+  els.testResult.className = 'test-result';
+  els.testResult.textContent = '已经让它说了一句，看看桌面上的熊猫～';
+  await window.petApi.askCompliment();
+});
+
+/* ------------------------------------------------ 其它 */
+
+els.nav.addEventListener('click', (event) => {
+  const button = event.target.closest('.nav-item');
+  if (!button) return;
+  document.querySelectorAll('.nav-item').forEach((item) => {
+    item.classList.toggle('active', item === button);
+  });
+  document.querySelectorAll('.panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.dataset.panel === button.dataset.tab);
+  });
+});
+
+els.openRepo.addEventListener('click', () => {
+  if (state) window.petApi.openExternal(state.repoUrl);
+});
+
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') window.close();
+});
+
+window.petApi.onState((next) => applyState(next));
+
+(async function start() {
+  applyState(await window.petApi.getState());
+})();

@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' petmedia: data:; media-src 'self' petmedia:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    />
+    <title>熊猫崽崽 · 设置</title>
+    <link rel="stylesheet" href="settings.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="side">
+        <div class="brand">
+          <img class="logo" src="assets/icon.png" alt="熊猫崽崽" />
+          <div class="brand-text">
+            <h1>熊猫崽崽</h1>
+            <p>PandaPet <span id="version"></span></p>
+          </div>
+        </div>
+
+        <nav id="nav">
+          <button class="nav-item active" data-tab="look" type="button">外观形象</button>
+          <button class="nav-item" data-tab="size" type="button">显示尺寸</button>
+          <button class="nav-item" data-tab="ai" type="button">暖心话</button>
+          <button class="nav-item" data-tab="about" type="button">关于</button>
+        </nav>
+
+        <div class="side-foot">
+          左键拖动 · 移动位置<br />
+          单击熊猫 · 说一句<br />
+          右键 / 托盘 · 打开菜单
+        </div>
+      </aside>
+
+      <main class="main">
+        <section class="panel active" data-panel="look">
+          <h2>外观形象</h2>
+          <p class="sub">
+            支持 JPG / PNG / GIF / WebP / APNG 图片，也支持 MP4 / WebM 动态形象（Live 图）。
+            画面固定按 350 : 300 的比例裁切，拖动画面或滚动滚轮即可调整取景。
+          </p>
+
+          <div class="preview-wrap">
+            <div id="cropFrame" class="crop-frame">
+              <div id="cropContent" class="crop-content"></div>
+              <div class="crop-guide"></div>
+            </div>
+            <div class="crop-tip" id="cropTip">拖动画面调整位置 · 滚轮缩放</div>
+          </div>
+
+          <div class="row zoom-row">
+            <span class="row-label">缩放</span>
+            <input id="zoom" type="range" min="1" max="4" step="0.01" value="1" />
+            <span class="mono zoom-value" id="zoomValue">1.00×</span>
+            <button id="resetCrop" class="ghost" type="button">重置取景</button>
+          </div>
+
+          <div class="btn-row">
+            <button id="pickMedia" class="btn primary" type="button">更换图片 / 动图</button>
+            <button id="resetMedia" class="btn" type="button">恢复默认熊猫</button>
+          </div>
+
+          <p class="meta" id="mediaMeta"></p>
+        </section>
+
+        <section class="panel" data-panel="size">
+          <h2>显示尺寸</h2>
+          <p class="sub">默认 350 × 300，高度随宽度自动换算，比例固定为 350 : 300，不可单独修改。</p>
+
+          <div class="size-grid">
+            <label class="field">
+              <span>宽度（px）</span>
+              <input id="widthInput" type="number" min="210" max="1050" step="10" />
+            </label>
+            <label class="field">
+              <span>高度（px，自动）</span>
+              <input id="heightInput" type="number" disabled />
+            </label>
+          </div>
+
+          <div class="row">
+            <input id="widthRange" type="range" min="210" max="1050" step="10" value="350" />
+          </div>
+
+          <div class="preset-row">
+            <button class="chip" data-width="280" type="button">小巧 280</button>
+            <button class="chip" data-width="350" type="button">默认 350</button>
+            <button class="chip" data-width="500" type="button">大号 500</button>
+            <button class="chip" data-width="700" type="button">超大 700</button>
+          </div>
+
+          <p class="hint">也可以直接拖动桌面熊猫右下角的小三角来调整大小。</p>
+        </section>
+
+        <section class="panel" data-panel="ai">
+          <h2>暖心话</h2>
+          <p class="sub">
+            定时让熊猫崽崽对你说一句 30 字以内的暖心话。支持任意 OpenAI 协议的服务，例如 OpenAI、DeepSeek、Moonshot、Ollama。
+          </p>
+
+          <div class="card switch-row">
+            <div>
+              <b>定时冒泡</b>
+              <small>关闭后只能手动点它说话</small>
+            </div>
+            <label class="switch">
+              <input id="aiEnabled" type="checkbox" />
+              <span></span>
+            </label>
+          </div>
+
+          <div class="card">
+            <div class="field-row">
+              <div>
+                <b>提醒间隔</b>
+                <small>每隔多久说一句</small>
+              </div>
+              <div class="inline-input">
+                <input id="interval" type="number" min="1" max="240" step="1" />
+                <span>分钟</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="field">
+              <span>API URL</span>
+              <input id="apiUrl" type="text" placeholder="https://api.openai.com/v1" spellcheck="false" />
+            </div>
+            <div class="field">
+              <span>API Key</span>
+              <div class="key-wrap">
+                <input id="apiKey" type="password" placeholder="sk-..." spellcheck="false" />
+                <button id="toggleKey" class="ghost" type="button">显示</button>
+              </div>
+            </div>
+            <div class="field">
+              <span>模型</span>
+              <input id="model" type="text" placeholder="gpt-4o-mini" spellcheck="false" />
+            </div>
+
+            <div class="btn-row">
+              <button id="testAi" class="btn" type="button">测试一句</button>
+              <button id="sayNow" class="btn primary" type="button">让它现在说一句</button>
+            </div>
+            <p id="testResult" class="test-result"></p>
+
+            <p class="hint">
+              填到 <code>/v1</code> 即可，程序会自动补上 <code>/chat/completions</code>。
+              没填 Key 时会使用内置的备选暖心话；本地服务（localhost）可以不填 Key。
+            </p>
+          </div>
+        </section>
+
+        <section class="panel" data-panel="about">
+          <h2>关于</h2>
+          <div class="card about">
+            <div class="about-title">熊猫崽崽 <span id="aboutVersion" class="mono"></span></div>
+            <p>一只会用 AI 说暖心话的大熊猫幼崽桌宠，陪伴每一个在上班的牛马。</p>
+            <div class="btn-row">
+              <button id="openRepo" class="btn" type="button">打开 GitHub 项目</button>
+            </div>
+            <dl>
+              <div><dt>开源协议</dt><dd>MIT</dd></div>
+              <div><dt>配置目录</dt><dd id="dataDir" class="mono"></dd></div>
+              <div><dt>操作方式</dt><dd>单击熊猫 = 说一句，右键 = 菜单</dd></div>
+            </dl>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="panda.js"></script>
+    <script src="settings.js"></script>
+  </body>
+</html>
