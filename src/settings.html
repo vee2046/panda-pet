@@ -25,7 +25,7 @@
 
         <div class="side-foot">
           左键拖动 · 移动位置<br />
-          单击熊猫 · 说一句<br />
+          单击熊猫 · 收起气泡<br />
           右键 / 托盘 · 打开菜单
         </div>
       </aside>
@@ -110,12 +110,33 @@
           <div class="card">
             <div class="field-row">
               <div>
+                <b>提醒方式</b>
+                <small>按固定间隔，或只在选中的整点说一句</small>
+              </div>
+              <div class="mode-group" id="scheduleModes">
+                <button class="chip is-active" data-schedule="interval" type="button">按间隔</button>
+                <button class="chip" data-schedule="hourly" type="button">按整点</button>
+              </div>
+            </div>
+
+            <div class="schedule-sub field-row" id="intervalRow">
+              <div>
                 <b>提醒间隔</b>
                 <small>每隔多久说一句</small>
               </div>
               <div class="inline-input">
                 <input id="interval" type="number" min="1" max="240" step="1" />
                 <span>分钟</span>
+              </div>
+            </div>
+
+            <div class="schedule-sub" id="hoursRow">
+              <div class="hours-title">整点时间（可多选，到点说一句）</div>
+              <div class="hour-grid" id="hourGrid"></div>
+              <div class="preset-row">
+                <button class="chip" data-hours="9-18" type="button">9–18 点</button>
+                <button class="chip" data-hours="all" type="button">全部</button>
+                <button class="chip" data-hours="none" type="button">清空</button>
               </div>
             </div>
           </div>
@@ -161,7 +182,7 @@
             <dl>
               <div><dt>开源协议</dt><dd>MIT</dd></div>
               <div><dt>配置目录</dt><dd id="dataDir" class="mono"></dd></div>
-              <div><dt>操作方式</dt><dd>单击熊猫 = 说一句，右键 = 菜单</dd></div>
+              <div><dt>操作方式</dt><dd>单击熊猫 = 收起气泡，右键 = 菜单</dd></div>
             </dl>
           </div>
         </section>

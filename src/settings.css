@@ -620,3 +620,53 @@ input[type="range"]:disabled {
   color: var(--text);
   word-break: break-all;
 }
+
+/* ---------------- 提醒方式 / 整点 ---------------- */
+
+.mode-group {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+.chip.is-active {
+  color: #0f1115;
+  background: var(--accent);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.schedule-sub {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.schedule-sub[hidden] {
+  display: none !important;
+}
+
+.hours-title {
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.2px;
+}
+
+.hour-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 7px;
+  margin: 10px 0 0;
+}
+
+.hour-grid .chip {
+  padding: 6px 0;
+  border-radius: 9px;
+  font-size: 12px;
+}
+
+.hour-grid .chip.is-on {
+  color: var(--text);
+  border-color: rgba(87, 211, 163, 0.5);
+  background: rgba(87, 211, 163, 0.16);
+}

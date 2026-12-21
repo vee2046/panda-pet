@@ -67,12 +67,14 @@ function applyState(next) {
 
 function showBubble() {
   bubble.classList.add('is-visible');
+  window.petApi.setBubbleVisible(true);
 }
 
 function hideBubble() {
   clearTimeout(bubbleTimer);
   bubbleTimer = null;
   bubble.classList.remove('is-visible', 'is-pending');
+  window.petApi.setBubbleVisible(false);
 }
 
 function showPending() {
@@ -207,7 +209,8 @@ window.addEventListener('mouseup', () => {
   if (!dragging) return;
   const moved = dragMoved;
   endDrag();
-  if (!moved) window.petApi.askCompliment();
+  // 单击熊猫只收起当前这句，不再换一句新的
+  if (!moved) hideBubble();
 });
 
 window.addEventListener('blur', () => {

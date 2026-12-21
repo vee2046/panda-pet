@@ -66,6 +66,14 @@ pub struct AiConfig {
     pub model: String,
     pub interval_minutes: u32,
     pub initial_delay_seconds: u32,
+    /// 提醒方式：interval（按间隔分钟）/ hourly（按整点）
+    pub schedule: String,
+    /// 整点提醒选中的小时（0-23），schedule = hourly 时生效
+    pub hours: Vec<u32>,
+}
+
+pub fn default_hours() -> Vec<u32> {
+    (9..=18).collect()
 }
 
 impl Default for AiConfig {
@@ -77,6 +85,8 @@ impl Default for AiConfig {
             model: "gpt-4o-mini".into(),
             interval_minutes: 30,
             initial_delay_seconds: 25,
+            schedule: "interval".into(),
+            hours: default_hours(),
         }
     }
 }
@@ -130,6 +140,15 @@ impl Config {
         }
         self.ai.interval_minutes = self.ai.interval_minutes.clamp(1, 240);
         self.ai.initial_delay_seconds = self.ai.initial_delay_seconds.clamp(0, 600);
+        if !matches!(self.ai.schedule.as_str(), "interval" | "hourly") {
+            self.ai.schedule = "interval".into();
+        }
+        self.ai.hours.retain(|hour| *hour < 24);
+        self.ai.hours.sort_unstable();
+        self.ai.hours.dedup();
+        if self.ai.hours.is_empty() {
+            self.ai.hours = default_hours();
+        }
 
         self.bubble.duration_seconds = self.bubble.duration_seconds.clamp(5.0, 60.0);
     }

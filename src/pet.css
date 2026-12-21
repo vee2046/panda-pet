@@ -59,7 +59,7 @@ body.is-resizing .stage {
 .bubble {
   position: absolute;
   left: 50%;
-  bottom: 4%;
+  top: 2%;
   z-index: 10;
   width: max-content;
   max-width: 90%;
@@ -78,8 +78,8 @@ body.is-resizing .stage {
   -webkit-backdrop-filter: blur(8px);
   opacity: 0;
   pointer-events: none;
-  transform: translate(-50%, 8px) scale(0.94);
-  transform-origin: center bottom;
+  transform: translate(-50%, -8px) scale(0.94);
+  transform-origin: center top;
   transition: opacity 0.2s ease, transform 0.26s cubic-bezier(0.22, 1.2, 0.36, 1);
 }
 
@@ -87,7 +87,7 @@ body.is-resizing .stage {
   content: "";
   position: absolute;
   left: 50%;
-  top: -0.32em;
+  bottom: -0.32em;
   width: 0.65em;
   height: 0.65em;
   margin-left: -0.32em;

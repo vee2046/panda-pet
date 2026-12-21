@@ -165,6 +165,8 @@ fn apply_side_effects(app: &AppHandle, previous: &Config, next: &Config) {
     }
     if previous.ai.enabled != next.ai.enabled
         || previous.ai.interval_minutes != next.ai.interval_minutes
+        || previous.ai.schedule != next.ai.schedule
+        || previous.ai.hours != next.ai.hours
     {
         restart_scheduler(app);
     }
@@ -246,6 +248,28 @@ async fn do_speak(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// 距离下一个「选中的整点」还有多少秒；只在整点触发，跨天也能算对。
+fn seconds_until_next_slot(hours: &[u32]) -> u64 {
+    use chrono::{Duration as ChronoDuration, Local, Timelike};
+    if hours.is_empty() {
+        return 3600;
+    }
+    let now = Local::now();
+    let mut cursor = now
+        .with_minute(0)
+        .and_then(|value| value.with_second(0))
+        .and_then(|value| value.with_nanosecond(0))
+        .unwrap_or(now)
+        + ChronoDuration::hours(1);
+    for _ in 0..25 {
+        if hours.contains(&cursor.hour()) {
+            return (cursor - now).num_seconds().max(1) as u64;
+        }
+        cursor += ChronoDuration::hours(1);
+    }
+    3600
+}
+
 fn restart_scheduler(app: &AppHandle) {
     let shared = app.state::<AppShared>();
     let Ok(mut tasks) = shared.tasks.lock() else {
@@ -261,10 +285,17 @@ fn restart_scheduler(app: &AppHandle) {
     }
 
     let interval_seconds = config.ai.interval_minutes.max(1) as u64 * 60;
+    let hourly = config.ai.schedule == "hourly";
+    let hours = config.ai.hours.clone();
     let interval_app = app.clone();
     tasks.push(tauri::async_runtime::spawn(async move {
         loop {
-            tokio::time::sleep(Duration::from_secs(interval_seconds)).await;
+            let seconds = if hourly {
+                seconds_until_next_slot(&hours)
+            } else {
+                interval_seconds
+            };
+            tokio::time::sleep(Duration::from_secs(seconds)).await;
             speak(interval_app.clone()).await;
         }
     }));
@@ -302,13 +333,13 @@ fn hit_test(app: &AppHandle, x: f64, y: f64, width: f64, height: f64) -> bool {
     if nx * nx + ny * ny <= 1.0 {
         return true;
     }
-    // 气泡可见时，底部区域也允许点击（避免气泡浮在透明区域却点不到）
+    // 气泡可见时，头顶区域也允许点击（气泡浮在熊猫头顶）
     if app
         .state::<AppShared>()
         .bubble_visible
         .load(Ordering::Relaxed)
     {
-        if x >= width * 0.05 && x <= width * 0.95 && y >= height * 0.66 {
+        if x >= width * 0.05 && x <= width * 0.95 && y <= height * 0.38 {
             return true;
         }
     }
@@ -721,6 +752,13 @@ fn drag_end(app: AppHandle) {
 }
 
 #[tauri::command]
+fn set_bubble_visible(app: AppHandle, visible: bool) {
+    app.state::<AppShared>()
+        .bubble_visible
+        .store(visible, Ordering::Relaxed);
+}
+
+#[tauri::command]
 fn show_context_menu(app: AppHandle) {
     if let Some(win) = app.get_webview_window("pet") {
         if let Ok(menu) = build_menu(&app) {
@@ -796,6 +834,7 @@ fn main() {
             drag_start,
             drag_move,
             drag_end,
+            set_bubble_visible,
             show_context_menu,
             quit_app
         ])

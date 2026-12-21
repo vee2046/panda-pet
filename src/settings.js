@@ -19,6 +19,10 @@ const els = {
   widthRange: $('widthRange'),
   aiEnabled: $('aiEnabled'),
   interval: $('interval'),
+  scheduleModes: $('scheduleModes'),
+  intervalRow: $('intervalRow'),
+  hoursRow: $('hoursRow'),
+  hourGrid: $('hourGrid'),
   apiUrl: $('apiUrl'),
   apiKey: $('apiKey'),
   toggleKey: $('toggleKey'),
@@ -81,6 +85,44 @@ function syncAiFields() {
   if (document.activeElement !== els.apiUrl) els.apiUrl.value = ai.baseUrl;
   if (document.activeElement !== els.apiKey) els.apiKey.value = ai.apiKey;
   if (document.activeElement !== els.model) els.model.value = ai.model;
+  renderSchedule();
+}
+
+/* ------------------------------------------------ 提醒方式：间隔 / 整点 */
+
+function buildHourChips() {
+  els.hourGrid.innerHTML = Array.from(
+    { length: 24 },
+    (_, hour) =>
+      `<button class="chip" type="button" data-hour="${hour}">${String(hour).padStart(2, '0')}</button>`
+  ).join('');
+}
+
+function currentSchedule() {
+  const active = els.scheduleModes.querySelector('[data-schedule].is-active');
+  return active ? active.dataset.schedule : 'interval';
+}
+
+function currentHours() {
+  return Array.from(els.hourGrid.querySelectorAll('[data-hour].is-on'))
+    .map((chip) => Number(chip.dataset.hour))
+    .sort((a, b) => a - b);
+}
+
+function renderSchedule() {
+  const ai = state.config.ai;
+  const mode = ai.schedule === 'hourly' ? 'hourly' : 'interval';
+  els.scheduleModes
+    .querySelectorAll('[data-schedule]')
+    .forEach((chip) => chip.classList.toggle('is-active', chip.dataset.schedule === mode));
+
+  const hours = new Set(ai.hours && ai.hours.length ? ai.hours : []);
+  els.hourGrid
+    .querySelectorAll('[data-hour]')
+    .forEach((chip) => chip.classList.toggle('is-on', hours.has(Number(chip.dataset.hour))));
+
+  els.intervalRow.hidden = mode === 'hourly';
+  els.hoursRow.hidden = mode !== 'hourly';
 }
 
 /* ------------------------------------------------ 形象预览 */
@@ -247,7 +289,9 @@ function saveAiSoon() {
         intervalMinutes: clamp(Math.round(Number(els.interval.value) || 30), 1, 240),
         baseUrl: els.apiUrl.value.trim(),
         apiKey: els.apiKey.value.trim(),
-        model: els.model.value.trim() || 'gpt-4o-mini'
+        model: els.model.value.trim() || 'gpt-4o-mini',
+        schedule: currentSchedule(),
+        hours: currentHours()
       }
     });
     syncAiFields();
@@ -259,6 +303,47 @@ els.interval.addEventListener('change', saveAiSoon);
 els.apiUrl.addEventListener('input', saveAiSoon);
 els.apiKey.addEventListener('input', saveAiSoon);
 els.model.addEventListener('input', saveAiSoon);
+
+els.scheduleModes.addEventListener('click', (event) => {
+  const chip = event.target.closest('[data-schedule]');
+  if (!chip) return;
+  els.scheduleModes
+    .querySelectorAll('[data-schedule]')
+    .forEach((item) => item.classList.toggle('is-active', item === chip));
+  els.intervalRow.hidden = chip.dataset.schedule === 'hourly';
+  els.hoursRow.hidden = chip.dataset.schedule !== 'hourly';
+  saveAiSoon();
+});
+
+els.hourGrid.addEventListener('click', (event) => {
+  const chip = event.target.closest('[data-hour]');
+  if (!chip) return;
+  chip.classList.toggle('is-on');
+  // 至少要留一个整点，否则就变成关闭提醒了
+  if (!els.hourGrid.querySelector('[data-hour].is-on')) {
+    chip.classList.add('is-on');
+    return;
+  }
+  saveAiSoon();
+});
+
+document.querySelectorAll('[data-hours]').forEach((button) => {
+  button.addEventListener('click', () => {
+    const preset = button.dataset.hours;
+    els.hourGrid.querySelectorAll('[data-hour]').forEach((chip) => {
+      const hour = Number(chip.dataset.hour);
+      let on = false;
+      if (preset === 'all') on = true;
+      else if (preset === '9-18') on = hour >= 9 && hour <= 18;
+      chip.classList.toggle('is-on', on);
+    });
+    if (!els.hourGrid.querySelector('[data-hour].is-on')) {
+      const fallback = els.hourGrid.querySelector('[data-hour="9"]');
+      if (fallback) fallback.classList.add('is-on');
+    }
+    saveAiSoon();
+  });
+});
 
 els.toggleKey.addEventListener('click', () => {
   const visible = els.apiKey.type === 'text';
@@ -319,5 +404,6 @@ window.addEventListener('keydown', (event) => {
 window.petApi.onState((next) => applyState(next));
 
 (async function start() {
+  buildHourChips();
   applyState(await window.petApi.getState());
 })();

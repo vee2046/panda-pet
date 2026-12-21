@@ -55,6 +55,7 @@
     dragStart: () => invoke('drag_start'),
     dragMove: () => invoke('drag_move'),
     dragEnd: () => invoke('drag_end'),
+    setBubbleVisible: (visible) => invoke('set_bubble_visible', { visible }),
     // 鼠标穿透由 Rust 侧轮询光标决定，这里保持空实现以复用原有前端逻辑
     setIgnoreMouse: () => {},
     showContextMenu: () => invoke('show_context_menu'),
