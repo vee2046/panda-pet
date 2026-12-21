@@ -30,6 +30,9 @@ const els = {
   testAi: $('testAi'),
   sayNow: $('sayNow'),
   testResult: $('testResult'),
+  checkUpdate: $('checkUpdate'),
+  downloadUpdate: $('downloadUpdate'),
+  updateLine: $('updateLine'),
   openRepo: $('openRepo'),
   dataDir: $('dataDir'),
   aboutVersion: $('aboutVersion')
@@ -380,6 +383,69 @@ els.sayNow.addEventListener('click', async () => {
   await window.petApi.askCompliment();
 });
 
+/* ------------------------------------------------ 版本更新 */
+
+let updateInfo = null;
+
+function aboutNavItem() {
+  return document.querySelector('.nav-item[data-tab="about"]');
+}
+
+function setUpdateStatus(status, info) {
+  els.checkUpdate.disabled = status === 'checking';
+
+  if (status === 'checking') {
+    els.updateLine.textContent = '正在检查最新版本…';
+    els.downloadUpdate.hidden = true;
+    return;
+  }
+  if (status === 'error') {
+    els.updateLine.textContent = `检查失败：${info}`;
+    els.downloadUpdate.hidden = true;
+    return;
+  }
+
+  updateInfo = info;
+  els.checkUpdate.textContent = '重新检查';
+  if (info && info.hasUpdate) {
+    els.updateLine.textContent = `发现新版本 v${info.latest}（当前 v${info.current}）`;
+    els.downloadUpdate.textContent = `下载并安装 v${info.latest}`;
+    els.downloadUpdate.hidden = false;
+  } else {
+    els.updateLine.textContent = `已经是最新版本 v${(state && state.version) || ''}`;
+    els.downloadUpdate.hidden = true;
+  }
+
+  const nav = aboutNavItem();
+  if (nav) nav.classList.toggle('has-update', Boolean(info && info.hasUpdate));
+}
+
+async function runUpdateCheck() {
+  setUpdateStatus('checking');
+  try {
+    setUpdateStatus('ok', await window.petApi.checkUpdate());
+  } catch (error) {
+    setUpdateStatus('error', (error && error.message) || String(error));
+  }
+}
+
+els.checkUpdate.addEventListener('click', runUpdateCheck);
+
+els.downloadUpdate.addEventListener('click', async () => {
+  if (!updateInfo || !updateInfo.hasUpdate) return;
+  els.downloadUpdate.disabled = true;
+  els.updateLine.textContent = '正在下载新版本，完成后会自动启动安装…';
+  try {
+    await window.petApi.downloadUpdate(updateInfo.setupUrl || updateInfo.pageUrl);
+    els.updateLine.textContent = '安装程序已启动，按提示完成更新即可。';
+  } catch (error) {
+    els.updateLine.textContent = '无法自动安装，已为你打开下载页面。';
+    window.petApi.openExternal(updateInfo.pageUrl);
+  } finally {
+    els.downloadUpdate.disabled = false;
+  }
+});
+
 /* ------------------------------------------------ 其它 */
 
 els.nav.addEventListener('click', (event) => {
@@ -406,4 +472,5 @@ window.petApi.onState((next) => applyState(next));
 (async function start() {
   buildHourChips();
   applyState(await window.petApi.getState());
+  runUpdateCheck();
 })();

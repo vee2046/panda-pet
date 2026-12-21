@@ -1,0 +1,149 @@
+use serde::Serialize;
+use std::time::Duration;
+
+const RELEASE_API: &str = "https://api.github.com/repos/vee2046/panda-pet/releases/latest";
+const RELEASE_PAGE: &str = "https://github.com/vee2046/panda-pet/releases/latest";
+const USER_AGENT: &str = "PandaPet-Update-Checker";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub current: String,
+    pub latest: String,
+    pub has_update: bool,
+    pub page_url: String,
+    pub notes: String,
+    /// Windows 安装包的直链，用于「下载并安装」
+    pub setup_url: Option<String>,
+}
+
+fn version_parts(version: &str) -> Vec<u64> {
+    version
+        .trim()
+        .trim_start_matches(&['v', 'V'][..])
+        .split('.')
+        .map(|part| {
+            part.chars()
+                .take_while(|value| value.is_ascii_digit())
+                .collect::<String>()
+                .parse::<u64>()
+                .unwrap_or(0)
+        })
+        .collect()
+}
+
+fn is_newer(latest: &str, current: &str) -> bool {
+    let next = version_parts(latest);
+    let now = version_parts(current);
+    for index in 0..next.len().max(now.len()) {
+        let left = next.get(index).copied().unwrap_or(0);
+        let right = now.get(index).copied().unwrap_or(0);
+        if left != right {
+            return left > right;
+        }
+    }
+    false
+}
+
+pub async fn check(current: &str) -> Result<UpdateInfo, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|error| format!("初始化请求失败：{error}"))?;
+
+    let response = client
+        .get(RELEASE_API)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|error| format!("连接 GitHub 失败：{error}"))?;
+
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Err("项目还没有发布过版本".into());
+    }
+    if !status.is_success() {
+        return Err(format!("GitHub 返回 HTTP {}", status.as_u16()));
+    }
+
+    let data: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| format!("解析返回内容失败：{error}"))?;
+
+    let latest = data["tag_name"]
+        .as_str()
+        .unwrap_or_default()
+        .trim_start_matches(&['v', 'V'][..])
+        .to_string();
+    if latest.is_empty() {
+        return Err("没有拿到最新版本号".into());
+    }
+
+    let setup_url = data["assets"].as_array().and_then(|assets| {
+        assets.iter().find_map(|asset| {
+            let name = asset["name"].as_str().unwrap_or_default();
+            if name.starts_with("PandaPet-Setup-") && name.ends_with(".exe") {
+                asset["browser_download_url"]
+                    .as_str()
+                    .map(|url| url.to_string())
+            } else {
+                None
+            }
+        })
+    });
+
+    let notes = data["body"]
+        .as_str()
+        .unwrap_or_default()
+        .lines()
+        .take(12)
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    Ok(UpdateInfo {
+        current: current.to_string(),
+        has_update: is_newer(&latest, current),
+        latest,
+        page_url: RELEASE_PAGE.to_string(),
+        notes,
+        setup_url,
+    })
+}
+
+/// 下载 Windows 安装包到临时目录并启动它；非 Windows 平台交给发布页处理。
+pub async fn download_and_install(url: &str) -> Result<String, String> {
+    if !url.starts_with("https://") {
+        return Err("下载地址不合法".into());
+    }
+    if !cfg!(target_os = "windows") {
+        return Err("当前系统请到发布页手动下载".into());
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|error| format!("初始化请求失败：{error}"))?;
+    let response = client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .send()
+        .await
+        .map_err(|error| format!("下载失败：{error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("下载失败：HTTP {}", response.status().as_u16()));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| format!("下载中断：{error}"))?;
+    if bytes.len() < 512 * 1024 {
+        return Err("下载到的安装包不完整".into());
+    }
+
+    let file = std::env::temp_dir().join("PandaPet-Setup-update.exe");
+    std::fs::write(&file, &bytes).map_err(|error| format!("保存安装包失败：{error}"))?;
+    open::that(&file).map_err(|error| format!("启动安装程序失败：{error}"))?;
+    Ok(file.to_string_lossy().into_owned())
+}

@@ -49,6 +49,8 @@
     testAi: (draft) => invoke('test_ai', { draft }),
     askCompliment: () => invoke('ask_compliment'),
     openExternal: (url) => invoke('open_external', { url }),
+    checkUpdate: () => invoke('check_update'),
+    downloadUpdate: (url) => invoke('download_update', { url }),
 
     setPetWidth: (width) => invoke('set_pet_width', { width }),
     commitPetWidth: (width) => invoke('commit_pet_width', { width }),

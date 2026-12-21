@@ -2,6 +2,7 @@
 
 mod ai;
 mod config;
+mod update;
 
 use config::{merge_values, AiConfig, AppState, Config, Store, MAX_WIDTH, MIN_WIDTH, RATIO};
 use serde_json::{json, Value};
@@ -429,6 +430,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         None::<&str>,
     )?;
     let separator_two = PredefinedMenuItem::separator(app)?;
+    let check_update = MenuItem::with_id(app, "check-update", "检查更新…", true, None::<&str>)?;
     let about = MenuItem::with_id(app, "about", "关于熊猫崽崽", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
 
@@ -442,6 +444,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &passthrough,
             &ontop,
             &separator_two,
+            &check_update,
             &about,
             &quit,
         ],
@@ -507,6 +510,64 @@ fn show_about(app: &AppHandle) {
         });
 }
 
+fn show_update_dialog(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let current = app.package_info().version.to_string();
+        match update::check(&current).await {
+            Ok(info) if info.has_update => {
+                let message = format!(
+                    "发现新版本 v{}\n\n当前版本 v{}\n\n{}",
+                    info.latest, info.current, info.notes
+                );
+                let setup_url = info.setup_url.clone();
+                let page_url = info.page_url.clone();
+                let handle = app.clone();
+                app.dialog()
+                    .message(message)
+                    .title("发现新版本")
+                    .buttons(MessageDialogButtons::OkCancelCustom(
+                        "下载并安装".into(),
+                        "稍后".into(),
+                    ))
+                    .show(move |confirmed| {
+                        if !confirmed {
+                            return;
+                        }
+                        match setup_url.clone() {
+                            Some(url) => {
+                                let handle = handle.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    match update::download_and_install(&url).await {
+                                        Ok(_) => handle.exit(0),
+                                        Err(_) => {
+                                            let _ = open::that(page_url.clone());
+                                        }
+                                    }
+                                });
+                            }
+                            None => {
+                                let _ = open::that(page_url.clone());
+                            }
+                        }
+                    });
+            }
+            Ok(info) => {
+                app.dialog()
+                    .message(format!("已经是最新版本 v{}", info.current))
+                    .title("检查更新")
+                    .show(|_| {});
+            }
+            Err(error) => {
+                app.dialog()
+                    .message(format!("检查更新失败：{error}"))
+                    .title("检查更新")
+                    .show(|_| {});
+            }
+        }
+    });
+}
+
 fn handle_menu(app: &AppHandle, id: &str) {
     match id {
         "say" => {
@@ -533,6 +594,7 @@ fn handle_menu(app: &AppHandle, id: &str) {
             save_patch(app, json!({ "window": { "alwaysOnTop": !current } }));
         }
         "about" => show_about(app),
+        "check-update" => show_update_dialog(app),
         "quit" => app.exit(0),
         _ => {}
     }
@@ -768,6 +830,17 @@ fn show_context_menu(app: AppHandle) {
 }
 
 #[tauri::command]
+async fn check_update(app: AppHandle) -> Result<update::UpdateInfo, String> {
+    let current = app.package_info().version.to_string();
+    update::check(&current).await
+}
+
+#[tauri::command]
+async fn download_update(url: String) -> Result<String, String> {
+    update::download_and_install(&url).await
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
     app.exit(0);
 }
@@ -836,7 +909,9 @@ fn main() {
             drag_end,
             set_bubble_visible,
             show_context_menu,
-            quit_app
+            quit_app,
+            check_update,
+            download_update
         ])
         .build(tauri::generate_context!())
         .expect("启动熊猫崽崽失败")
