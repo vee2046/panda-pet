@@ -28,11 +28,20 @@ function canPassthrough() {
 
 /* ---------------------------------------------- 渲染 */
 
+function isPreset(media) {
+  return media.type === 'builtin' || !state.mediaUrl;
+}
+
 function renderMedia() {
   const media = state.config.media;
-  if (media.type === 'builtin' || !state.mediaUrl) {
-    stage.innerHTML = `<div class="builtin">${window.PANDA_SVG}</div>`;
-    stage.classList.add('is-builtin');
+  if (isPreset(media)) {
+    if (media.preset === 'vector') {
+      stage.innerHTML = `<div class="builtin">${window.PANDA_SVG}</div>`;
+      stage.classList.add('is-builtin');
+    } else {
+      stage.innerHTML = '<img class="media" src="assets/panda-fluffy.png" alt="桌宠形象" draggable="false" />';
+      stage.classList.remove('is-builtin');
+    }
     return;
   }
   stage.classList.remove('is-builtin');
@@ -56,7 +65,8 @@ function applyState(next) {
   const mediaChanged =
     !previous ||
     previous.mediaUrl !== next.mediaUrl ||
-    previous.config.media.type !== next.config.media.type;
+    previous.config.media.type !== next.config.media.type ||
+    previous.config.media.preset !== next.config.media.preset;
   if (mediaChanged) renderMedia();
   applyCrop();
   if (!next.config.window.clickThrough) {

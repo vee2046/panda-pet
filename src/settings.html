@@ -38,6 +38,23 @@
             画面固定按 350 : 300 的比例裁切，拖动画面或滚动滚轮即可调整取景。
           </p>
 
+          <div class="preset-grid" id="presetGrid">
+            <button class="preset-card is-active" data-preset="fluffy" type="button">
+              <span class="preset-thumb"><img src="assets/panda-fluffy-still.png" alt="" /></span>
+              <span class="preset-text">
+                <span class="preset-name">毛绒崽崽 <em>默认</em></span>
+                <span class="preset-desc">6 个姿态自动轮播</span>
+              </span>
+            </button>
+            <button class="preset-card" data-preset="vector" type="button">
+              <span class="preset-thumb"><img src="assets/preset-vector.png" alt="" /></span>
+              <span class="preset-text">
+                <span class="preset-name">手绘幼崽</span>
+                <span class="preset-desc">经典手绘风，轻盈</span>
+              </span>
+            </button>
+          </div>
+
           <div class="preview-wrap">
             <div id="cropFrame" class="crop-frame">
               <div id="cropContent" class="crop-content"></div>
@@ -59,6 +76,13 @@
           </div>
 
           <p class="meta" id="mediaMeta"></p>
+
+          <div class="history-head">
+            <span class="history-title">用过的形象</span>
+            <button id="clearHistory" class="ghost history-clear" type="button">清空记录</button>
+          </div>
+          <div id="historyGrid" class="history-grid"></div>
+          <p class="meta" id="historyEmpty">还没有自定义记录，换一张图就会自动留在这里，方便随时切回来。</p>
         </section>
 
         <section class="panel" data-panel="size">

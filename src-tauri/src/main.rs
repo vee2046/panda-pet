@@ -4,7 +4,10 @@ mod ai;
 mod config;
 mod update;
 
-use config::{merge_values, AiConfig, AppState, Config, Store, MAX_WIDTH, MIN_WIDTH, RATIO};
+use config::{
+    merge_values, AiConfig, AppState, Config, HistoryItem, HistoryView, Store, MAX_HISTORY,
+    MAX_WIDTH, MIN_WIDTH, RATIO,
+};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,6 +52,20 @@ fn build_state(app: &AppHandle) -> AppState {
         "macos" => "darwin",
         other => other,
     };
+    // 历史记录里只保留文件仍然存在的条目
+    let history = config
+        .media
+        .history
+        .iter()
+        .filter_map(|item| {
+            let path = shared.store.media_dir.join(&item.file);
+            path.is_file().then(|| HistoryView {
+                file: item.file.clone(),
+                kind: item.kind.clone(),
+                path: path.to_string_lossy().into_owned(),
+            })
+        })
+        .collect();
     AppState {
         version: app.package_info().version.to_string(),
         platform: platform.to_string(),
@@ -56,6 +73,7 @@ fn build_state(app: &AppHandle) -> AppState {
         data_dir: shared.store.data_dir.to_string_lossy().into_owned(),
         media_path: config.media_path(&shared.store.media_dir),
         config,
+        history,
     }
 }
 
@@ -761,22 +779,133 @@ async fn pick_media(app: AppHandle) -> AppState {
         return build_state(&app);
     }
 
-    let previous = app.state::<AppShared>().store.get().media.file;
+    // 记进历史：最近用的排最前，超出上限的旧文件顺手清掉
+    let current = app.state::<AppShared>().store.get().media;
+    let mut history = current.history.clone();
+    if current.kind != "builtin" {
+        if let Some(file) = current.file.clone() {
+            if let Some(slot) = history.iter_mut().find(|item| item.file == file) {
+                slot.scale = current.scale;
+                slot.offset_x = current.offset_x;
+                slot.offset_y = current.offset_y;
+            }
+        }
+    }
+    history.insert(
+        0,
+        HistoryItem {
+            file: file_name.clone(),
+            kind: kind.into(),
+            scale: 1.0,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            added_at: stamp as u64,
+        },
+    );
+    let mut seen = std::collections::HashSet::new();
+    history.retain(|item| seen.insert(item.file.clone()));
+    let dropped: Vec<HistoryItem> = history.iter().skip(MAX_HISTORY).cloned().collect();
+    history.truncate(MAX_HISTORY);
+
     let state = save_patch(
         &app,
-        json!({ "media": { "type": kind, "file": file_name, "scale": 1, "offsetX": 0, "offsetY": 0 } }),
+        json!({ "media": { "type": kind, "file": file_name, "scale": 1, "offsetX": 0, "offsetY": 0, "history": history } }),
     );
-    if let Some(previous) = previous {
-        if previous != file_name {
-            let _ = std::fs::remove_file(media_dir.join(previous));
+    for item in dropped {
+        if item.file != file_name {
+            let _ = std::fs::remove_file(media_dir.join(&item.file));
         }
     }
     state
 }
 
+/// 切走之前，把当前自定义形象的取景写回历史，方便切回来时保持原样
+fn carry_crop(app: &AppHandle, patch: Value) -> AppState {
+    let media = app.state::<AppShared>().store.get().media;
+    let Some(file) = media.file.clone().filter(|_| media.kind != "builtin") else {
+        return save_patch(app, patch);
+    };
+    let mut history = media.history.clone();
+    if let Some(slot) = history.iter_mut().find(|item| item.file == file) {
+        slot.scale = media.scale;
+        slot.offset_x = media.offset_x;
+        slot.offset_y = media.offset_y;
+    }
+    let mut next = patch;
+    next["media"]["history"] = serde_json::to_value(history).unwrap_or(Value::Null);
+    save_patch(app, next)
+}
+
+#[tauri::command]
+fn set_preset(app: AppHandle, preset: String) -> AppState {
+    let preset = if matches!(preset.as_str(), "fluffy" | "vector") {
+        preset
+    } else {
+        "fluffy".to_string()
+    };
+    carry_crop(
+        &app,
+        json!({ "media": { "type": "builtin", "file": null, "preset": preset, "scale": 1, "offsetX": 0, "offsetY": 0 } }),
+    )
+}
+
+#[tauri::command]
+fn apply_history(app: AppHandle, file: String) -> AppState {
+    let (item, media_dir) = {
+        let shared = app.state::<AppShared>();
+        let media = shared.store.get().media;
+        (
+            media.history.iter().find(|entry| entry.file == file).cloned(),
+            shared.store.media_dir.clone(),
+        )
+    };
+    let Some(item) = item else {
+        return build_state(&app);
+    };
+    if !media_dir.join(&item.file).is_file() {
+        error_box(&app, "文件已失效", "这张图已经不在本地了，请重新选择。");
+        return build_state(&app);
+    }
+    carry_crop(
+        &app,
+        json!({ "media": {
+            "type": item.kind,
+            "file": item.file,
+            "scale": item.scale,
+            "offsetX": item.offset_x,
+            "offsetY": item.offset_y
+        } }),
+    )
+}
+
+#[tauri::command]
+fn clear_history(app: AppHandle) -> AppState {
+    let (files, current, media_dir) = {
+        let shared = app.state::<AppShared>();
+        let media = shared.store.get().media;
+        (
+            media
+                .history
+                .iter()
+                .map(|item| item.file.clone())
+                .collect::<Vec<_>>(),
+            media.file.clone(),
+            shared.store.media_dir.clone(),
+        )
+    };
+    for file in files {
+        if Some(&file) != current.as_ref() {
+            let _ = std::fs::remove_file(media_dir.join(&file));
+        }
+    }
+    let state = save_patch(&app, json!({ "media": { "history": [] } }));
+    // 历史清空后，正在使用的文件也不再挂在历史里，但仍保留在磁盘上
+    state
+}
+
 #[tauri::command]
 fn reset_media(app: AppHandle) -> AppState {
-    save_patch(
+    carry_crop(
         &app,
         json!({ "media": { "type": "builtin", "file": null, "scale": 1, "offsetX": 0, "offsetY": 0 } }),
     )
@@ -993,6 +1122,9 @@ fn main() {
             open_settings,
             pick_media,
             reset_media,
+            set_preset,
+            apply_history,
+            clear_history,
             test_ai,
             ask_compliment,
             open_external,

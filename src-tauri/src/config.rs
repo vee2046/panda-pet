@@ -33,26 +33,61 @@ impl Default for WindowConfig {
     }
 }
 
+/// 形象历史里保留的条数上限
+pub const MAX_HISTORY: usize = 8;
+
+/// 内置形象预设：fluffy（毛绒写真动画）/ vector（手绘熊猫）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HistoryItem {
+    pub file: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub scale: f64,
+    pub offset_x: f64,
+    pub offset_y: f64,
+    pub added_at: u64,
+}
+
+impl Default for HistoryItem {
+    fn default() -> Self {
+        Self {
+            file: String::new(),
+            kind: "image".into(),
+            scale: 1.0,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            added_at: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MediaConfig {
     /// builtin / image / video
     #[serde(rename = "type")]
     pub kind: String,
+    /// 内置形象的样式：fluffy / vector
+    pub preset: String,
     pub file: Option<String>,
     pub scale: f64,
     pub offset_x: f64,
     pub offset_y: f64,
+    /// 用过的自定义形象，最近使用排在最前
+    pub history: Vec<HistoryItem>,
 }
 
 impl Default for MediaConfig {
     fn default() -> Self {
         Self {
             kind: "builtin".into(),
+            preset: "fluffy".into(),
             file: None,
             scale: 1.0,
             offset_x: 0.0,
             offset_y: 0.0,
+            history: Vec::new(),
         }
     }
 }
@@ -128,10 +163,30 @@ impl Config {
         if self.media.kind != "builtin" && self.media.file.is_none() {
             self.media.kind = "builtin".into();
         }
+        if !matches!(self.media.preset.as_str(), "fluffy" | "vector") {
+            self.media.preset = "fluffy".into();
+        }
         self.media.scale = self.media.scale.clamp(1.0, 4.0);
         let limit = (self.media.scale - 1.0) / 2.0;
         self.media.offset_x = self.media.offset_x.clamp(-limit, limit);
         self.media.offset_y = self.media.offset_y.clamp(-limit, limit);
+
+        // 历史记录：去掉无效项与重复项，并把每项的取景收敛到合法范围
+        let mut seen = std::collections::HashSet::new();
+        self.media.history.retain_mut(|item| {
+            if item.file.is_empty() || !matches!(item.kind.as_str(), "image" | "video") {
+                return false;
+            }
+            if !seen.insert(item.file.clone()) {
+                return false;
+            }
+            item.scale = item.scale.clamp(1.0, 4.0);
+            let limit = (item.scale - 1.0) / 2.0;
+            item.offset_x = item.offset_x.clamp(-limit, limit);
+            item.offset_y = item.offset_y.clamp(-limit, limit);
+            true
+        });
+        self.media.history.truncate(MAX_HISTORY);
 
         self.ai.base_url = self.ai.base_url.trim().to_string();
         self.ai.api_key = self.ai.api_key.trim().to_string();
@@ -168,6 +223,16 @@ impl Config {
     }
 }
 
+/// 历史记录里给前端的视图：带上可直接展示的绝对路径
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryView {
+    pub file: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub path: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppState {
@@ -177,6 +242,7 @@ pub struct AppState {
     pub repo_url: String,
     pub data_dir: String,
     pub media_path: Option<String>,
+    pub history: Vec<HistoryView>,
 }
 
 /// 把 patch 深度合并进 base（对象递归合并，其余直接覆盖）。

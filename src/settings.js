@@ -13,6 +13,10 @@ const els = {
   resetCrop: $('resetCrop'),
   pickMedia: $('pickMedia'),
   resetMedia: $('resetMedia'),
+  presetGrid: $('presetGrid'),
+  historyGrid: $('historyGrid'),
+  historyEmpty: $('historyEmpty'),
+  clearHistory: $('clearHistory'),
   mediaMeta: $('mediaMeta'),
   widthInput: $('widthInput'),
   heightInput: $('heightInput'),
@@ -61,7 +65,8 @@ function applyState(next) {
   const mediaChanged =
     !previous ||
     previous.mediaUrl !== next.mediaUrl ||
-    previous.config.media.type !== next.config.media.type;
+    previous.config.media.type !== next.config.media.type ||
+    previous.config.media.preset !== next.config.media.preset;
   state = next;
   if (mediaChanged) clearTimeout(mediaSaveTimer);
 
@@ -71,7 +76,10 @@ function applyState(next) {
 
   syncSizeFields();
   syncAiFields();
+  renderPresets();
+  renderHistory();
   if (mediaChanged) renderPreview();
+  else updateMediaMeta();
 }
 
 function syncSizeFields() {
@@ -128,6 +136,38 @@ function renderSchedule() {
   els.hoursRow.hidden = mode !== 'hourly';
 }
 
+/* ------------------------------------------------ 内置形象与历史 */
+
+function activePreset() {
+  const media = state.config.media;
+  if (media.type !== 'builtin') return null;
+  return media.preset === 'vector' ? 'vector' : 'fluffy';
+}
+
+function renderPresets() {
+  const preset = activePreset();
+  els.presetGrid.querySelectorAll('[data-preset]').forEach((card) => {
+    card.classList.toggle('is-active', card.dataset.preset === preset);
+  });
+}
+
+function renderHistory() {
+  const items = state.history || [];
+  const media = state.config.media;
+  els.historyEmpty.hidden = items.length > 0;
+  els.historyGrid.innerHTML = items
+    .map((item) => {
+      const active = media.type !== 'builtin' && media.file === item.file;
+      const thumb =
+        item.type === 'video'
+          ? `<video src="${item.url}" autoplay loop muted playsinline></video>`
+          : `<img src="${item.url}" alt="" />`;
+      const label = item.type === 'video' ? 'Live 图' : '图片';
+      return `<button class="history-item${active ? ' is-active' : ''}" data-file="${item.file}" type="button" title="${item.file}">${thumb}<span>${label}</span></button>`;
+    })
+    .join('');
+}
+
 /* ------------------------------------------------ 形象预览 */
 
 function renderPreview() {
@@ -140,7 +180,11 @@ function renderPreview() {
   els.cropTip.textContent = builtin ? '这是默认的熊猫崽崽，换一张图片试试' : '拖动画面调整位置 · 滚轮缩放';
 
   if (builtin) {
-    els.cropContent.innerHTML = `<div class="builtin">${window.PANDA_SVG}</div>`;
+    if (media.preset === 'vector') {
+      els.cropContent.innerHTML = `<div class="builtin">${window.PANDA_SVG}</div>`;
+    } else {
+      els.cropContent.innerHTML = '<img class="media" src="assets/panda-fluffy.png" alt="桌宠形象预览" />';
+    }
   } else if (media.type === 'video') {
     els.cropContent.innerHTML = `<video class="media" src="${state.mediaUrl}" autoplay loop muted playsinline></video>`;
   } else {
@@ -170,7 +214,8 @@ function clampCrop() {
 function updateMediaMeta() {
   const media = state.config.media;
   if (media.type === 'builtin') {
-    els.mediaMeta.textContent = '当前使用：内置大熊猫幼崽 · 画面比例 7 : 6';
+    const name = media.preset === 'vector' ? '手绘幼崽' : '毛绒崽崽';
+    els.mediaMeta.textContent = `当前使用：内置${name} · 画面比例 7 : 6`;
     return;
   }
   const kind = media.type === 'video' ? '动态视频' : '图片 / 动图';
@@ -255,6 +300,22 @@ els.pickMedia.addEventListener('click', async () => {
 els.resetMedia.addEventListener('click', async () => {
   const next = await window.petApi.resetMedia();
   applyState(next);
+});
+
+els.presetGrid.addEventListener('click', async (event) => {
+  const card = event.target.closest('[data-preset]');
+  if (!card) return;
+  applyState(await window.petApi.setPreset(card.dataset.preset));
+});
+
+els.historyGrid.addEventListener('click', async (event) => {
+  const item = event.target.closest('[data-file]');
+  if (!item) return;
+  applyState(await window.petApi.applyHistory(item.dataset.file));
+});
+
+els.clearHistory.addEventListener('click', async () => {
+  applyState(await window.petApi.clearHistory());
 });
 
 /* ------------------------------------------------ 尺寸 */

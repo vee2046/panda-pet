@@ -19,6 +19,9 @@
     if (!state) return state;
     const next = Object.assign({}, state);
     next.mediaUrl = state.mediaPath ? convertFileSrc(state.mediaPath) : null;
+    next.history = (state.history || []).map((item) => Object.assign({}, item, {
+      url: convertFileSrc(item.path)
+    }));
     return next;
   }
 
@@ -46,6 +49,9 @@
     openSettings: () => invoke('open_settings'),
     pickMedia: async () => adaptState(await invoke('pick_media')),
     resetMedia: async () => adaptState(await invoke('reset_media')),
+    setPreset: async (preset) => adaptState(await invoke('set_preset', { preset })),
+    applyHistory: async (file) => adaptState(await invoke('apply_history', { file })),
+    clearHistory: async () => adaptState(await invoke('clear_history')),
     testAi: (draft) => invoke('test_ai', { draft }),
     askCompliment: () => invoke('ask_compliment'),
     goodbye: () => invoke('goodbye'),
