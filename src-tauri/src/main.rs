@@ -292,25 +292,37 @@ fn next_appearance_label(
     }
 }
 
-/// 单击熊猫时的告别语：告诉主人下一次什么时候回来。
+/// 距离下一次冒泡还有多少分钟（向上取整，至少 1 分钟）。
+fn minutes_until_next(config: &Config, now: chrono::DateTime<chrono::Local>) -> Option<u64> {
+    if !config.ai.enabled {
+        return None;
+    }
+    let seconds = if config.ai.schedule == "hourly" {
+        seconds_from_now_to_slot(&config.ai.hours, now)?
+    } else {
+        config.ai.interval_minutes.max(1) as u64 * 60
+    };
+    Some(((seconds + 59) / 60).max(1))
+}
+
+/// 单击熊猫时的告别语：按距离下次出现的时长挑不同话术。
 fn goodbye_text(config: &Config, now: chrono::DateTime<chrono::Local>) -> String {
-    let Some(label) = next_appearance_label(config, now) else {
+    let Some(minutes) = minutes_until_next(config, now) else {
         return "那我去睡觉啦，想我了就在托盘里叫我。".to_string();
     };
 
-    let soon = if config.ai.schedule == "hourly" {
-        seconds_from_now_to_slot(&config.ai.hours, now)
-            .map(|seconds| seconds <= 600)
-            .unwrap_or(false)
-    } else {
-        config.ai.interval_minutes <= 8
-    };
-
-    let templates: &[&str] = if soon {
+    // 5 分钟以内不提时间；1 小时以内报分钟；更久才报整点 / 具体时刻
+    let templates: &[&str] = if minutes <= 5 {
         &[
             "我很快就回来，就一小会儿。",
             "你先忙，我溜达一圈马上回来。",
             "马上就好，等我一下下。",
+        ]
+    } else if minutes <= 60 {
+        &[
+            "我{t}分钟后就回来。",
+            "你先忙，{t}分钟后我再来。",
+            "{t}分钟后见，别太累。",
         ]
     } else {
         &[
@@ -321,11 +333,17 @@ fn goodbye_text(config: &Config, now: chrono::DateTime<chrono::Local>) -> String
         ]
     };
 
+    let value = if minutes > 60 {
+        next_appearance_label(config, now).unwrap_or_else(|| format!("{minutes}分钟后"))
+    } else {
+        minutes.to_string()
+    };
+
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.subsec_nanos() as usize)
         .unwrap_or(0);
-    templates[seed % templates.len()].replace("{t}", &label)
+    templates[seed % templates.len()].replace("{t}", &value)
 }
 
 fn restart_scheduler(app: &AppHandle) {
@@ -904,6 +922,14 @@ async fn download_update(url: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn hide_pet(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("pet") {
+        let _ = win.hide();
+    }
+    refresh_tray(&app);
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
     app.exit(0);
 }
@@ -975,7 +1001,8 @@ fn main() {
             quit_app,
             check_update,
             download_update,
-            goodbye
+            goodbye,
+            hide_pet
         ])
         .build(tauri::generate_context!())
         .expect("启动熊猫崽崽失败")

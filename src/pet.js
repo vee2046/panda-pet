@@ -10,6 +10,7 @@ const MAX_WIDTH = 1050;
 
 let state = null;
 let bubbleTimer = null;
+let goodbyeTimer = null;
 let dragging = false;
 let dragMoved = false;
 let dragOrigin = { x: 0, y: 0 };
@@ -89,6 +90,8 @@ function showText(text, secondsOverride) {
   const value = String(text || '').trim();
   if (!value) return;
   clearTimeout(bubbleTimer);
+  clearTimeout(goodbyeTimer);
+  goodbyeTimer = null;
   bubble.classList.remove('is-pending');
   bubbleText.textContent = value;
   showBubble();
@@ -104,8 +107,15 @@ async function sayGoodbye() {
   hideBubble();
   try {
     const text = await window.petApi.goodbye();
-    // 告别语只停留几秒，说完就自动隐藏
-    if (text) showText(text, GOODBYE_SECONDS);
+    if (!text) return;
+    showText(text, GOODBYE_SECONDS);
+    // 说完连熊猫一起收起来，下一次冒泡时间到了再自己回来
+    clearTimeout(goodbyeTimer);
+    goodbyeTimer = setTimeout(() => {
+      goodbyeTimer = null;
+      hideBubble();
+      window.petApi.hidePet();
+    }, GOODBYE_SECONDS * 1000);
   } catch (error) {
     console.warn('[pet] 说再见失败', error);
   }
