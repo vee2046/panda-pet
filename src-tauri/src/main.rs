@@ -250,25 +250,82 @@ async fn do_speak(app: &AppHandle) -> Result<(), String> {
 }
 
 /// 距离下一个「选中的整点」还有多少秒；只在整点触发，跨天也能算对。
-fn seconds_until_next_slot(hours: &[u32]) -> u64 {
-    use chrono::{Duration as ChronoDuration, Local, Timelike};
+fn seconds_from_now_to_slot(hours: &[u32], now: chrono::DateTime<chrono::Local>) -> Option<u64> {
+    use chrono::{Duration as ChronoDuration, Timelike};
     if hours.is_empty() {
-        return 3600;
+        return None;
     }
-    let now = Local::now();
     let mut cursor = now
-        .with_minute(0)
-        .and_then(|value| value.with_second(0))
-        .and_then(|value| value.with_nanosecond(0))
-        .unwrap_or(now)
+        .with_minute(0)?
+        .with_second(0)?
+        .with_nanosecond(0)?
         + ChronoDuration::hours(1);
     for _ in 0..25 {
         if hours.contains(&cursor.hour()) {
-            return (cursor - now).num_seconds().max(1) as u64;
+            return Some((cursor - now).num_seconds().max(1) as u64);
         }
         cursor += ChronoDuration::hours(1);
     }
-    3600
+    None
+}
+
+fn seconds_until_next_slot(hours: &[u32]) -> u64 {
+    seconds_from_now_to_slot(hours, chrono::Local::now()).unwrap_or(3600)
+}
+
+/// 下一次冒泡的可读时间：整点模式给「16点」，间隔模式给「16:30」。
+fn next_appearance_label(
+    config: &Config,
+    now: chrono::DateTime<chrono::Local>,
+) -> Option<String> {
+    use chrono::{Duration as ChronoDuration, Timelike};
+    if !config.ai.enabled {
+        return None;
+    }
+    if config.ai.schedule == "hourly" {
+        let seconds = seconds_from_now_to_slot(&config.ai.hours, now)?;
+        let at = now + ChronoDuration::seconds(seconds as i64);
+        Some(format!("{}点", at.hour()))
+    } else {
+        let at = now + ChronoDuration::minutes(config.ai.interval_minutes.max(1) as i64);
+        Some(format!("{:02}:{:02}", at.hour(), at.minute()))
+    }
+}
+
+/// 单击熊猫时的告别语：告诉主人下一次什么时候回来。
+fn goodbye_text(config: &Config, now: chrono::DateTime<chrono::Local>) -> String {
+    let Some(label) = next_appearance_label(config, now) else {
+        return "那我去睡觉啦，想我了就在托盘里叫我。".to_string();
+    };
+
+    let soon = if config.ai.schedule == "hourly" {
+        seconds_from_now_to_slot(&config.ai.hours, now)
+            .map(|seconds| seconds <= 600)
+            .unwrap_or(false)
+    } else {
+        config.ai.interval_minutes <= 8
+    };
+
+    let templates: &[&str] = if soon {
+        &[
+            "我很快就回来，就一小会儿。",
+            "你先忙，我溜达一圈马上回来。",
+            "马上就好，等我一下下。",
+        ]
+    } else {
+        &[
+            "你先忙着吧，{t}我再回来。",
+            "好，那我去啃会儿竹子，{t}回来找你。",
+            "不打扰你啦，{t}我准时冒头。",
+            "那我先躲一会儿，{t}见。",
+        ]
+    };
+
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.subsec_nanos() as usize)
+        .unwrap_or(0);
+    templates[seed % templates.len()].replace("{t}", &label)
 }
 
 fn restart_scheduler(app: &AppHandle) {
@@ -830,6 +887,12 @@ fn show_context_menu(app: AppHandle) {
 }
 
 #[tauri::command]
+fn goodbye(app: AppHandle) -> String {
+    let config = app.state::<AppShared>().store.get();
+    goodbye_text(&config, chrono::Local::now())
+}
+
+#[tauri::command]
 async fn check_update(app: AppHandle) -> Result<update::UpdateInfo, String> {
     let current = app.package_info().version.to_string();
     update::check(&current).await
@@ -911,7 +974,8 @@ fn main() {
             show_context_menu,
             quit_app,
             check_update,
-            download_update
+            download_update,
+            goodbye
         ])
         .build(tauri::generate_context!())
         .expect("启动熊猫崽崽失败")

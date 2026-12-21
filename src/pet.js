@@ -85,15 +85,30 @@ function showPending() {
   showBubble();
 }
 
-function showText(text) {
+function showText(text, secondsOverride) {
   const value = String(text || '').trim();
   if (!value) return;
   clearTimeout(bubbleTimer);
   bubble.classList.remove('is-pending');
   bubbleText.textContent = value;
   showBubble();
-  const seconds = clamp(5 + Array.from(value).length * 0.4, 8, 22);
+  const seconds = secondsOverride || clamp(5 + Array.from(value).length * 0.4, 8, 22);
   bubbleTimer = setTimeout(hideBubble, seconds * 1000);
+}
+
+/* ---------------------------------------------- 说再见 */
+
+const GOODBYE_SECONDS = 4;
+
+async function sayGoodbye() {
+  hideBubble();
+  try {
+    const text = await window.petApi.goodbye();
+    // 告别语只停留几秒，说完就自动隐藏
+    if (text) showText(text, GOODBYE_SECONDS);
+  } catch (error) {
+    console.warn('[pet] 说再见失败', error);
+  }
 }
 
 /* ---------------------------------------------- 鼠标穿透 */
@@ -209,8 +224,8 @@ window.addEventListener('mouseup', () => {
   if (!dragging) return;
   const moved = dragMoved;
   endDrag();
-  // 单击熊猫只收起当前这句，不再换一句新的
-  if (!moved) hideBubble();
+  // 单击熊猫：收起当前气泡，换成一句带「下次什么时候回来」的告别
+  if (!moved) sayGoodbye();
 });
 
 window.addEventListener('blur', () => {

@@ -48,6 +48,7 @@
     resetMedia: async () => adaptState(await invoke('reset_media')),
     testAi: (draft) => invoke('test_ai', { draft }),
     askCompliment: () => invoke('ask_compliment'),
+    goodbye: () => invoke('goodbye'),
     openExternal: (url) => invoke('open_external', { url }),
     checkUpdate: () => invoke('check_update'),
     downloadUpdate: (url) => invoke('download_update', { url }),
