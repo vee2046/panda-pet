@@ -19,6 +19,13 @@ body {
   inset: 0;
   overflow: hidden;
   cursor: grab;
+  transform-origin: center bottom;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 冒泡时熊猫缩一点，把头顶让给气泡 */
+body.has-bubble .stage {
+  transform: scale(0.8);
 }
 
 .stage:active,

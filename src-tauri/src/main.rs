@@ -926,6 +926,11 @@ fn hide_pet(app: AppHandle) {
     if let Some(win) = app.get_webview_window("pet") {
         let _ = win.hide();
     }
+    // 点了道别就是真的下班：作废还没触发过的首句问候，并让下一次冒泡从此刻重新计时
+    app.state::<AppShared>()
+        .greeted
+        .store(true, Ordering::Relaxed);
+    restart_scheduler(&app);
     refresh_tray(&app);
 }
 

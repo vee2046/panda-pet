@@ -1,6 +1,6 @@
 [package]
 name = "panda-pet"
-version = "0.3.2"
+version = "0.3.3"
 description = "熊猫崽崽 - 一只会用 AI 说暖心话的大熊猫幼崽桌宠"
 authors = ["vee2046"]
 license = "MIT"

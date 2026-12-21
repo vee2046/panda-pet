@@ -68,6 +68,7 @@ function applyState(next) {
 
 function showBubble() {
   bubble.classList.add('is-visible');
+  document.body.classList.add('has-bubble');
   window.petApi.setBubbleVisible(true);
 }
 
@@ -75,6 +76,7 @@ function hideBubble() {
   clearTimeout(bubbleTimer);
   bubbleTimer = null;
   bubble.classList.remove('is-visible', 'is-pending');
+  document.body.classList.remove('has-bubble');
   window.petApi.setBubbleVisible(false);
 }
 
