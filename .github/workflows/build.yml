@@ -16,6 +16,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
       - run: npm ci
-      - name: 生成未安装版目录（不发布）
-        run: npx electron-builder --win --dir --publish never
+      - name: 编译并打包 Windows 版本（不发布）
+        run: npx tauri build --bundles nsis
+      - name: 显示产物体积
+        shell: bash
+        run: ls -lh src-tauri/target/release/bundle/nsis/

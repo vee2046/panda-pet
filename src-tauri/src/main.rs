@@ -1,0 +1,811 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod ai;
+mod config;
+
+use config::{merge_values, AiConfig, AppState, Config, Store, MAX_WIDTH, MIN_WIDTH, RATIO};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder,
+};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+
+const REPO_URL: &str = "https://github.com/vee2046/panda-pet";
+
+const IMAGE_EXT: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "svg"];
+const VIDEO_EXT: [&str; 5] = ["mp4", "webm", "mov", "m4v", "ogv"];
+const MAX_MEDIA_BYTES: u64 = 150 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+struct DragSession {
+    cursor: PhysicalPosition<f64>,
+    pos: PhysicalPosition<i32>,
+}
+
+struct AppShared {
+    store: Store,
+    recent: Mutex<Vec<String>>,
+    speaking: AtomicBool,
+    greeted: AtomicBool,
+    dragging: Mutex<Option<DragSession>>,
+    tasks: Mutex<Vec<tauri::async_runtime::JoinHandle<()>>>,
+    bubble_visible: AtomicBool,
+}
+
+/* -------------------------------------------------- 状态 */
+
+fn build_state(app: &AppHandle) -> AppState {
+    let shared = app.state::<AppShared>();
+    let config = shared.store.get();
+    let platform = match std::env::consts::OS {
+        "windows" => "win32",
+        "macos" => "darwin",
+        other => other,
+    };
+    AppState {
+        version: app.package_info().version.to_string(),
+        platform: platform.to_string(),
+        repo_url: REPO_URL.to_string(),
+        data_dir: shared.store.data_dir.to_string_lossy().into_owned(),
+        media_path: config.media_path(&shared.store.media_dir),
+        config,
+    }
+}
+
+fn broadcast(app: &AppHandle) {
+    let _ = app.emit("state:update", build_state(app));
+}
+
+fn save_patch(app: &AppHandle, patch: Value) -> AppState {
+    let (previous, next) = {
+        let shared = app.state::<AppShared>();
+        let previous = shared.store.get();
+        let next = shared.store.patch(patch);
+        (previous, next)
+    };
+    apply_side_effects(app, &previous, &next);
+    broadcast(app);
+    build_state(app)
+}
+
+/* -------------------------------------------------- 窗口 */
+
+fn apply_pet_size(app: &AppHandle, width: u32, save: bool) -> u32 {
+    let width = width.clamp(MIN_WIDTH, MAX_WIDTH);
+    let height = (width as f64 * RATIO).round() as u32;
+    if let Some(win) = app.get_webview_window("pet") {
+        let _ = win.set_size(LogicalSize::new(width as f64, height as f64));
+    }
+    if save {
+        save_patch(app, json!({ "window": { "width": width, "height": height } }));
+    }
+    width
+}
+
+fn place_pet_window(app: &AppHandle, config: &Config) {
+    let Some(win) = app.get_webview_window("pet") else {
+        return;
+    };
+    let width = config.window.width;
+    let height = config.window.height;
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let physical_width = (width as f64 * scale).round() as i32;
+    let physical_height = (height as f64 * scale).round() as i32;
+
+    if let (Some(x), Some(y)) = (config.window.x, config.window.y) {
+        let visible = win
+            .available_monitors()
+            .unwrap_or_default()
+            .iter()
+            .any(|monitor| {
+                let position = monitor.position();
+                let size = monitor.size();
+                x + physical_width > position.x + 30
+                    && x < position.x + size.width as i32 - 30
+                    && y + physical_height > position.y + 30
+                    && y < position.y + size.height as i32 - 30
+            });
+        if visible {
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+            return;
+        }
+    }
+
+    if let Ok(Some(monitor)) = win.primary_monitor() {
+        let position = monitor.position();
+        let size = monitor.size();
+        let x = position.x + size.width as i32 - physical_width - (48.0 * scale) as i32;
+        let y = position.y + size.height as i32 - physical_height - (56.0 * scale) as i32;
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+        save_patch(
+            app,
+            json!({ "window": { "x": x, "y": y } }),
+        );
+    }
+}
+
+fn show_settings(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+    match WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+        .title("熊猫崽崽 · 设置")
+        .inner_size(920.0, 712.0)
+        .min_inner_size(860.0, 620.0)
+        .center()
+        .build()
+    {
+        Ok(win) => {
+            // 托盘常驻应用的窗口默认不会抢焦点，这里主动激活一次
+            #[cfg(target_os = "macos")]
+            let _ = app.show();
+            let _ = win.set_focus();
+        }
+        Err(error) => eprintln!("[settings] 打开设置窗口失败：{error}"),
+    }
+}
+
+fn apply_side_effects(app: &AppHandle, previous: &Config, next: &Config) {
+    if let Some(win) = app.get_webview_window("pet") {
+        if previous.window.width != next.window.width {
+            apply_pet_size(app, next.window.width, false);
+        }
+        let _ = win.set_always_on_top(next.window.always_on_top);
+        if !next.window.click_through {
+            let _ = win.set_ignore_cursor_events(false);
+        }
+    }
+    if previous.ai.enabled != next.ai.enabled
+        || previous.ai.interval_minutes != next.ai.interval_minutes
+    {
+        restart_scheduler(app);
+    }
+    refresh_tray(app);
+}
+
+/* -------------------------------------------------- 暖心话 */
+
+fn remember(app: &AppHandle, text: &str) {
+    if let Ok(mut recent) = app.state::<AppShared>().recent.lock() {
+        recent.insert(0, text.to_string());
+        recent.truncate(6);
+    }
+}
+
+async fn speak(app: AppHandle) {
+    if app.state::<AppShared>().speaking.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let result = do_speak(&app).await;
+    app.state::<AppShared>()
+        .speaking
+        .store(false, Ordering::SeqCst);
+    if let Err(error) = result {
+        eprintln!("[pet] 说一句失败：{error}");
+    }
+}
+
+async fn do_speak(app: &AppHandle) -> Result<(), String> {
+    let config = app.state::<AppShared>().store.get();
+
+    if let Some(win) = app.get_webview_window("pet") {
+        if !win.is_visible().unwrap_or(true) {
+            let _ = win.show();
+        }
+        app.state::<AppShared>()
+            .bubble_visible
+            .store(true, Ordering::Relaxed);
+        let _ = win.emit("pet:compliment-pending", ());
+    }
+
+    let recent = app
+        .state::<AppShared>()
+        .recent
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_default();
+    let can_use_ai = config.ai.enabled
+        && !config.ai.base_url.trim().is_empty()
+        && (!config.ai.api_key.trim().is_empty() || ai::is_local(&config.ai.base_url));
+
+    let text = if can_use_ai {
+        match ai::generate(&config.ai, &recent).await {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("[ai] 生成失败，改用内置文案：{error}");
+                ai::pick_fallback(&recent)
+            }
+        }
+    } else {
+        ai::pick_fallback(&recent)
+    };
+
+    remember(app, &text);
+    if let Some(win) = app.get_webview_window("pet") {
+        let _ = win.emit("pet:compliment", json!({ "text": text }));
+    }
+
+    let seconds = (5.0 + text.chars().count() as f64 * 0.4).clamp(8.0, 22.0);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
+        handle
+            .state::<AppShared>()
+            .bubble_visible
+            .store(false, Ordering::Relaxed);
+    });
+
+    Ok(())
+}
+
+fn restart_scheduler(app: &AppHandle) {
+    let shared = app.state::<AppShared>();
+    let Ok(mut tasks) = shared.tasks.lock() else {
+        return;
+    };
+    for task in tasks.drain(..) {
+        task.abort();
+    }
+
+    let config = shared.store.get();
+    if !config.ai.enabled {
+        return;
+    }
+
+    let interval_seconds = config.ai.interval_minutes.max(1) as u64 * 60;
+    let interval_app = app.clone();
+    tasks.push(tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(interval_seconds)).await;
+            speak(interval_app.clone()).await;
+        }
+    }));
+
+    if !shared.greeted.load(Ordering::Relaxed) {
+        let delay_seconds = config.ai.initial_delay_seconds as u64;
+        let initial_app = app.clone();
+        tasks.push(tauri::async_runtime::spawn(async move {
+            if delay_seconds > 0 {
+                tokio::time::sleep(Duration::from_secs(delay_seconds)).await;
+            }
+            initial_app
+                .state::<AppShared>()
+                .greeted
+                .store(true, Ordering::Relaxed);
+            speak(initial_app.clone()).await;
+        }));
+    }
+}
+
+/* -------------------------------------------------- 穿透：轮询光标 */
+
+fn hit_test(app: &AppHandle, x: f64, y: f64, width: f64, height: f64) -> bool {
+    // 右下角缩放把手
+    if x >= width - 26.0 && y >= height - 26.0 {
+        return true;
+    }
+    // 熊猫身体近似椭圆
+    let cx = width / 2.0;
+    let cy = height * 0.56;
+    let rx = width * 0.44;
+    let ry = height * 0.45;
+    let nx = (x - cx) / rx;
+    let ny = (y - cy) / ry;
+    if nx * nx + ny * ny <= 1.0 {
+        return true;
+    }
+    // 气泡可见时，底部区域也允许点击（避免气泡浮在透明区域却点不到）
+    if app
+        .state::<AppShared>()
+        .bubble_visible
+        .load(Ordering::Relaxed)
+    {
+        if x >= width * 0.05 && x <= width * 0.95 && y >= height * 0.66 {
+            return true;
+        }
+    }
+    false
+}
+
+fn start_cursor_poller(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last: Option<bool> = None;
+        loop {
+            std::thread::sleep(Duration::from_millis(60));
+            let Some(win) = app.get_webview_window("pet") else {
+                continue;
+            };
+
+            let dragging = app
+                .state::<AppShared>()
+                .dragging
+                .lock()
+                .map(|session| session.is_some())
+                .unwrap_or(false);
+            if dragging {
+                continue;
+            }
+
+            let click_through = app.state::<AppShared>().store.get().window.click_through;
+            let ignore = if !click_through {
+                false
+            } else {
+                match (app.cursor_position(), win.outer_position(), win.outer_size()) {
+                    (Ok(cursor), Ok(position), Ok(size)) => {
+                        let x = cursor.x - position.x as f64;
+                        let y = cursor.y - position.y as f64;
+                        let width = size.width as f64;
+                        let height = size.height as f64;
+                        if x < 0.0 || y < 0.0 || x > width || y > height {
+                            true
+                        } else {
+                            !hit_test(&app, x, y, width, height)
+                        }
+                    }
+                    _ => true,
+                }
+            };
+
+            if last != Some(ignore) {
+                let _ = win.set_ignore_cursor_events(ignore);
+                last = Some(ignore);
+            }
+        }
+    });
+}
+
+/* -------------------------------------------------- 托盘 / 菜单 */
+
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let config = app.state::<AppShared>().store.get();
+    let visible = app
+        .get_webview_window("pet")
+        .and_then(|win| win.is_visible().ok())
+        .unwrap_or(false);
+
+    let say = MenuItem::with_id(app, "say", "🐼 说句暖心话", true, None::<&str>)?;
+    let separator_one = PredefinedMenuItem::separator(app)?;
+    let settings = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
+    let toggle = MenuItem::with_id(
+        app,
+        "toggle",
+        if visible { "隐藏桌宠" } else { "显示桌宠" },
+        true,
+        None::<&str>,
+    )?;
+    let passthrough = CheckMenuItem::with_id(
+        app,
+        "passthrough",
+        "鼠标穿透空白区域",
+        true,
+        config.window.click_through,
+        None::<&str>,
+    )?;
+    let ontop = CheckMenuItem::with_id(
+        app,
+        "ontop",
+        "总在最前",
+        true,
+        config.window.always_on_top,
+        None::<&str>,
+    )?;
+    let separator_two = PredefinedMenuItem::separator(app)?;
+    let about = MenuItem::with_id(app, "about", "关于熊猫崽崽", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+
+    Menu::with_items(
+        app,
+        &[
+            &say,
+            &separator_one,
+            &settings,
+            &toggle,
+            &passthrough,
+            &ontop,
+            &separator_two,
+            &about,
+            &quit,
+        ],
+    )
+}
+
+fn refresh_tray(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id("main") {
+        if let Ok(menu) = build_menu(app) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+fn create_tray(app: &AppHandle) -> tauri::Result<()> {
+    let menu = build_menu(app)?;
+    let mut builder = TrayIconBuilder::with_id("main")
+        .tooltip("熊猫崽崽 · PandaPet")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| handle_menu(app, event.id().as_ref()))
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Some(win) = app.get_webview_window("pet") {
+                    if win.is_visible().unwrap_or(false) {
+                        let _ = win.hide();
+                    } else {
+                        let _ = win.show();
+                    }
+                }
+                refresh_tray(app);
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+fn show_about(app: &AppHandle) {
+    let version = app.package_info().version.to_string();
+    let text = format!(
+        "熊猫崽崽 PandaPet v{version}\n\n一只会用 AI 说暖心话的大熊猫幼崽桌宠。\n\n左键拖动：移动位置\n单击熊猫：让它说一句\n右键 / 托盘：打开菜单与设置\n\n{REPO_URL}"
+    );
+    app.dialog()
+        .message(text)
+        .title("关于 熊猫崽崽")
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "打开项目主页".into(),
+            "好".into(),
+        ))
+        .show(move |open_repo| {
+            if open_repo {
+                let _ = open::that(REPO_URL);
+            }
+        });
+}
+
+fn handle_menu(app: &AppHandle, id: &str) {
+    match id {
+        "say" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { speak(app).await });
+        }
+        "settings" => show_settings(app),
+        "toggle" => {
+            if let Some(win) = app.get_webview_window("pet") {
+                if win.is_visible().unwrap_or(false) {
+                    let _ = win.hide();
+                } else {
+                    let _ = win.show();
+                }
+            }
+            refresh_tray(app);
+        }
+        "passthrough" => {
+            let current = app.state::<AppShared>().store.get().window.click_through;
+            save_patch(app, json!({ "window": { "clickThrough": !current } }));
+        }
+        "ontop" => {
+            let current = app.state::<AppShared>().store.get().window.always_on_top;
+            save_patch(app, json!({ "window": { "alwaysOnTop": !current } }));
+        }
+        "about" => show_about(app),
+        "quit" => app.exit(0),
+        _ => {}
+    }
+}
+
+/* -------------------------------------------------- 命令 */
+
+#[tauri::command]
+fn get_state(app: AppHandle) -> AppState {
+    build_state(&app)
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, patch: Value) -> AppState {
+    save_patch(&app, patch)
+}
+
+#[tauri::command]
+fn open_settings(app: AppHandle) {
+    show_settings(&app);
+}
+
+fn error_box(app: &AppHandle, title: &str, message: &str) {
+    app.dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Error)
+        .blocking_show();
+}
+
+#[tauri::command]
+async fn pick_media(app: AppHandle) -> AppState {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("选择桌宠形象")
+        .add_filter("图片 / 动图", &IMAGE_EXT)
+        .add_filter("视频（Live 图）", &VIDEO_EXT)
+        .add_filter("所有文件", &["*"])
+        .blocking_pick_file();
+
+    let Some(picked) = picked else {
+        return build_state(&app);
+    };
+    let Ok(source) = picked.into_path() else {
+        return build_state(&app);
+    };
+
+    let extension = source
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    let kind = if VIDEO_EXT.contains(&extension.as_str()) {
+        "video"
+    } else if IMAGE_EXT.contains(&extension.as_str()) {
+        "image"
+    } else {
+        error_box(
+            &app,
+            "不支持的格式",
+            "请选择 png / jpg / gif / webp / mp4 / webm 等常见格式。",
+        );
+        return build_state(&app);
+    };
+
+    match std::fs::metadata(&source) {
+        Ok(metadata) if metadata.len() > MAX_MEDIA_BYTES => {
+            error_box(&app, "文件过大", "请选择 150MB 以内的图片或视频。");
+            return build_state(&app);
+        }
+        Ok(_) => {}
+        Err(_) => {
+            error_box(&app, "读取失败", "无法读取这个文件，请换一个试试。");
+            return build_state(&app);
+        }
+    }
+
+    let media_dir = app.state::<AppShared>().store.media_dir.clone();
+    let _ = std::fs::create_dir_all(&media_dir);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_millis())
+        .unwrap_or(0);
+    let file_name = format!("pet-{stamp}.{extension}");
+
+    if let Err(error) = std::fs::copy(&source, media_dir.join(&file_name)) {
+        error_box(&app, "导入失败", &error.to_string());
+        return build_state(&app);
+    }
+
+    let previous = app.state::<AppShared>().store.get().media.file;
+    let state = save_patch(
+        &app,
+        json!({ "media": { "type": kind, "file": file_name, "scale": 1, "offsetX": 0, "offsetY": 0 } }),
+    );
+    if let Some(previous) = previous {
+        if previous != file_name {
+            let _ = std::fs::remove_file(media_dir.join(previous));
+        }
+    }
+    state
+}
+
+#[tauri::command]
+fn reset_media(app: AppHandle) -> AppState {
+    save_patch(
+        &app,
+        json!({ "media": { "type": "builtin", "file": null, "scale": 1, "offsetX": 0, "offsetY": 0 } }),
+    )
+}
+
+#[tauri::command]
+async fn test_ai(app: AppHandle, draft: Value) -> Value {
+    let (current, recent) = {
+        let shared = app.state::<AppShared>();
+        (
+            shared.store.get().ai,
+            shared
+                .recent
+                .lock()
+                .map(|guard| guard.clone())
+                .unwrap_or_default(),
+        )
+    };
+    let merged: AiConfig = if draft.is_object() {
+        let mut base = serde_json::to_value(&current).unwrap_or(Value::Null);
+        merge_values(&mut base, draft);
+        serde_json::from_value(base).unwrap_or(current)
+    } else {
+        current
+    };
+
+    if merged.base_url.trim().is_empty() {
+        return json!({ "ok": false, "error": "请先填写 API URL" });
+    }
+
+    match ai::generate(&merged, &recent).await {
+        Ok(text) => json!({ "ok": true, "text": text }),
+        Err(error) => json!({ "ok": false, "error": error }),
+    }
+}
+
+#[tauri::command]
+async fn ask_compliment(app: AppHandle) -> bool {
+    speak(app).await;
+    true
+}
+
+#[tauri::command]
+fn open_external(url: String) {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let _ = open::that(url);
+    }
+}
+
+#[tauri::command]
+fn set_pet_width(app: AppHandle, width: u32) {
+    apply_pet_size(&app, width, false);
+}
+
+#[tauri::command]
+fn commit_pet_width(app: AppHandle, width: u32) {
+    let width = apply_pet_size(&app, width, false);
+    save_patch(&app, json!({ "window": { "width": width } }));
+}
+
+#[tauri::command]
+fn drag_start(app: AppHandle) {
+    let Some(win) = app.get_webview_window("pet") else {
+        return;
+    };
+    let (Ok(cursor), Ok(position)) = (app.cursor_position(), win.outer_position()) else {
+        return;
+    };
+    if let Ok(mut session) = app.state::<AppShared>().dragging.lock() {
+        *session = Some(DragSession {
+            cursor,
+            pos: position,
+        });
+    }
+    let _ = win.set_ignore_cursor_events(false);
+}
+
+#[tauri::command]
+fn drag_move(app: AppHandle) {
+    let Some(win) = app.get_webview_window("pet") else {
+        return;
+    };
+    let session = app
+        .state::<AppShared>()
+        .dragging
+        .lock()
+        .map(|guard| *guard)
+        .unwrap_or(None);
+    let Some(session) = session else {
+        return;
+    };
+    let Ok(cursor) = app.cursor_position() else {
+        return;
+    };
+    let dx = (cursor.x - session.cursor.x).round() as i32;
+    let dy = (cursor.y - session.cursor.y).round() as i32;
+    let _ = win.set_position(PhysicalPosition::new(session.pos.x + dx, session.pos.y + dy));
+}
+
+#[tauri::command]
+fn drag_end(app: AppHandle) {
+    if let Ok(mut session) = app.state::<AppShared>().dragging.lock() {
+        *session = None;
+    }
+    if let Some(win) = app.get_webview_window("pet") {
+        if let Ok(position) = win.outer_position() {
+            save_patch(&app, json!({ "window": { "x": position.x, "y": position.y } }));
+        }
+    }
+}
+
+#[tauri::command]
+fn show_context_menu(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("pet") {
+        if let Ok(menu) = build_menu(&app) {
+            let _ = win.popup_menu(&menu);
+        }
+    }
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+/* -------------------------------------------------- 入口 */
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            if let Some(win) = app.get_webview_window("pet") {
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let data_dir = handle
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("."));
+            let _ = std::fs::create_dir_all(&data_dir);
+            let store = Store::load(data_dir);
+            let config = store.get();
+
+            app.manage(AppShared {
+                store,
+                recent: Mutex::new(Vec::new()),
+                speaking: AtomicBool::new(false),
+                greeted: AtomicBool::new(false),
+                dragging: Mutex::new(None),
+                tasks: Mutex::new(Vec::new()),
+                bubble_visible: AtomicBool::new(false),
+            });
+
+            #[cfg(target_os = "macos")]
+            {
+                let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+
+            if let Some(win) = handle.get_webview_window("pet") {
+                let _ = win.set_always_on_top(config.window.always_on_top);
+                apply_pet_size(&handle, config.window.width, false);
+                place_pet_window(&handle, &config);
+                let _ = win.set_ignore_cursor_events(true);
+            }
+
+            create_tray(&handle)?;
+            restart_scheduler(&handle);
+            start_cursor_poller(handle.clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            save_settings,
+            open_settings,
+            pick_media,
+            reset_media,
+            test_ai,
+            ask_compliment,
+            open_external,
+            set_pet_width,
+            commit_pet_width,
+            drag_start,
+            drag_move,
+            drag_end,
+            show_context_menu,
+            quit_app
+        ])
+        .build(tauri::generate_context!())
+        .expect("启动熊猫崽崽失败")
+        .run(|_app_handle, event| {
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
+                if code.is_none() {
+                    api.prevent_exit();
+                }
+            }
+        });
+}

@@ -11,6 +11,7 @@
 - **按比例裁图**：画面固定 350 : 300，可拖动、可缩放取景，尺寸自定义时比例不变
 - **AI 暖心话**：任意 OpenAI 协议接口，填好 API URL 与 API Key 即可使用；不填 Key 也有内置文案兜底
 - **轻量不打扰**：透明无边框窗口、置顶显示、可拖拽、可缩放到任意大小，透明区域鼠标穿透
+- **体积很小**：Rust + Tauri 2 + 系统自带 WebView2，安装包只有几 MB（Electron 版本是 116MB）
 
 ## 界面预览
 
@@ -28,6 +29,8 @@
 | `PandaPet-Portable-x.y.z.exe` | 免安装便携版，双击即用 |
 
 > 应用未做代码签名，Windows SmartScreen 可能提示「未知发布者」，点击「更多信息 → 仍要运行」即可，也可以自行从源码构建。
+>
+> 使用系统自带的 WebView2 渲染界面；Windows 11 与较新的 Windows 10 已内置，极老的系统会在安装时自动下载运行时。
 
 ## 怎么玩
 
@@ -42,6 +45,7 @@
 - 默认尺寸 **350 × 300**，可在「显示尺寸」里改成 210 ~ 1050 之间的任意宽度，高度按 7 : 6 自动换算，**比例不可修改**。
 - 透明区域默认鼠标穿透，不会挡住你点桌面图标；托盘菜单里可以关掉。
 - 首次启动约 25 秒后会说第一句，之后按设置的间隔（默认 30 分钟）提醒。
+- 只允许运行一个实例，再次双击会唤出已经在跑的那只熊猫。
 
 ## 换成你自己的形象
 
@@ -76,65 +80,77 @@
 
 ## 本地开发
 
+需要三样东西：**Rust 工具链**（`rustup` 安装稳定版）、**Node.js 18+**（只用来跑 Tauri CLI）、以及系统 WebView：
+
+- Windows：WebView2 运行时（Win11 自带）
+- macOS：Xcode Command Line Tools
+- Linux：`webkit2gtk-4.1` 等依赖
+
 ```bash
-npm install       # 安装依赖
-npm start         # 启动应用
-npm run assets    # 重新生成应用图标（build/icon.png、src/assets/icon.png）
-npm run dist:win  # 本地打 Windows 包（产物在 release/）
+npm install           # 安装 Tauri CLI
+npm run dev           # 开发模式启动（会编译 Rust）
+npm run build:win     # 打 Windows 安装包（产物在 src-tauri/target/release/bundle/nsis/）
+npm run icon          # 用 build/icon.png 重新生成全平台图标
 ```
 
 项目结构：
 
 ```
-electron/
-  main.js          主进程：透明窗口、托盘、尺寸/位置、定时任务
-  store.js         配置读写与校验（userData/config.json）
-  ai.js            OpenAI 协议请求、30 字清洗、内置兜底文案
-  preload.js       受控 IPC 接口
-  dev-capture.js   开发用截图工具（PET_CAPTURE_DIR 环境变量启用）
+src-tauri/
+  Cargo.toml            Rust 依赖与版本号
+  tauri.conf.json       窗口、CSP、打包配置（版本号也要改这里）
+  capabilities/         前端可用的最小权限集合
+  icons/                由 build/icon.png 生成的图标
+  src/main.rs           窗口、托盘、右键菜单、拖拽/缩放、透明区域穿透、定时任务
+  src/config.rs         配置读写与校验（appDataDir/config.json）
+  src/ai.rs             OpenAI 协议请求、30 字清洗、内置兜底文案
 src/
-  pet.html/css/js  桌宠窗口：气泡、拖拽、缩放、鼠标穿透
-  settings.*       设置窗口：换图裁剪、尺寸、AI 配置
-  panda.js         默认熊猫 SVG（自绘，带呼吸/眨眼/摇耳动画）
-scripts/make-assets.js  用 Electron 渲染并导出图标
+  pet.html/css/js       桌宠窗口：气泡、拖拽、缩放
+  settings.html/css/js  设置窗口：换图裁剪、尺寸、AI 配置
+  bridge.js             把 Rust 命令适配成 window.petApi，给上面两个页面复用
+  panda.js              默认熊猫 SVG（自绘，带呼吸/眨眼/摇耳动画）
 .github/workflows/      构建校验与 Release 发布流水线
 ```
 
 配置文件位置：
 
-- Windows：`%APPDATA%\PandaPet\config.json`
-- macOS：`~/Library/Application Support/PandaPet/config.json`
+- Windows：`%APPDATA%\com.vee2046.pandapet\config.json`
+- macOS：`~/Library/Application Support/com.vee2046.pandapet/config.json`
+
+自定义形象会复制到同目录下的 `media/` 里。
 
 ## 版本发布流程
 
-版本号写在 `package.json` 的 `version` 里，发布时打 tag 即可，GitHub Actions 会自动在 Windows 上打包并把安装包上传到 Release：
+版本号写在 `src-tauri/tauri.conf.json` 与 `src-tauri/Cargo.toml` 里（两处保持一致），发布时打 tag 即可，GitHub Actions 会在 Windows 上编译 Rust 并打包上传：
 
 ```bash
-# 1. 修改 package.json 的 version，例如 0.1.1
-git commit -am "chore: release v0.1.1"
+# 1. 修改两个文件里的 version，例如 0.2.1
+git commit -am "chore: release v0.2.1"
 git push
 # 2. 打 tag 并推送，触发 .github/workflows/release.yml
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.2.1
+git push origin v0.2.1
 ```
 
-流水线产物：`PandaPet-Setup-x.y.z.exe`、`PandaPet-Portable-x.y.z.exe`、`latest.yml`（供后续自动更新使用）。
+流水线产物：`PandaPet-Setup-x.y.z.exe`、`PandaPet-Portable-x.y.z.exe`。
 
 ## 常见问题
 
 **为什么熊猫不出现？** 它默认出现在屏幕右下角；如果被其他窗口挡住，可在托盘菜单里点「显示桌宠」，或勾选「总在最前」。
 
-**为什么点不到熊猫？** 透明区域是鼠标穿透的，只有熊猫本体和气泡可以点。托盘菜单可以关闭穿透。
+**为什么点不到熊猫？** 透明区域是鼠标穿透的，只有熊猫本体、气泡和右下角缩放把手可以点。托盘菜单可以关闭穿透。
 
 **AI 一直用内置文案？** 检查 API URL 是否包含 `/v1`、Key 是否有效、模型名是否存在；用「测试一句」能看到具体报错。请求超时时间为 25 秒。
 
 **GIF 不显示动画？** 请确认文件本身是动态 GIF/WebP，静态 GIF 不会动。
 
+**为什么安装包这么小，会不会缺少运行库？** 界面用的是 Windows 自带的 WebView2，不需要把浏览器内核打进安装包；这也是它比 Electron 版本小两个数量级的原因。
+
 **卸载会删除我的配置吗？** 不会，配置文件保留在应用数据目录，重新安装后仍可使用。
 
 ## 技术栈
 
-Electron + 原生 HTML/CSS/JS（无前端框架），`electron-builder` 打包，GitHub Actions 自动发布。
+Rust + Tauri 2（系统 WebView2 / WKWebView），原生 HTML/CSS/JS 无前端框架，`tauri build` 打出 NSIS 安装包，GitHub Actions 自动发布。
 
 ## License
 

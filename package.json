@@ -1,9 +1,9 @@
 {
   "name": "panda-pet",
   "productName": "PandaPet",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "private": true,
   "description": "熊猫崽崽 - 一只会用 AI 说暖心话的大熊猫幼崽桌宠 / A panda cub desktop pet that comforts you with AI-generated warm words.",
-  "main": "electron/main.js",
   "author": {
     "name": "vee2046",
     "email": "lucy_100@qq.com"
@@ -16,80 +16,20 @@
   },
   "keywords": [
     "desktop-pet",
-    "electron",
+    "tauri",
+    "rust",
     "panda",
     "ai",
     "openai",
     "windows"
   ],
   "scripts": {
-    "start": "electron .",
-    "assets": "electron scripts/make-assets.js",
-    "dist:win": "electron-builder --win --publish never",
-    "dist:mac": "electron-builder --mac --publish never"
-  },
-  "build": {
-    "appId": "com.vee2046.pandapet",
-    "productName": "PandaPet",
-    "copyright": "Copyright © 2026 vee2046",
-    "directories": {
-      "output": "release",
-      "buildResources": "build"
-    },
-    "files": [
-      "electron/**/*",
-      "src/**/*",
-      "package.json"
-    ],
-    "win": {
-      "icon": "build/icon.ico",
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowElevation": true,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "熊猫崽崽",
-      "deleteAppDataOnUninstall": false,
-      "artifactName": "PandaPet-Setup-${version}.${ext}"
-    },
-    "portable": {
-      "artifactName": "PandaPet-Portable-${version}.${ext}"
-    },
-    "mac": {
-      "icon": "build/icon.png",
-      "category": "public.app-category.utilities",
-      "target": [
-        "dmg"
-      ]
-    },
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "vee2046",
-        "repo": "panda-pet",
-        "releaseType": "release"
-      }
-    ]
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "build:win": "tauri build --bundles nsis",
+    "icon": "tauri icon build/icon.png"
   },
   "devDependencies": {
-    "electron": "^45.8.2",
-    "electron-builder": "^26.18.0"
+    "@tauri-apps/cli": "^2.13.1"
   }
 }

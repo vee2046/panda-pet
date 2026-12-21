@@ -138,22 +138,10 @@ nav {
 .panel {
   display: none;
   max-width: 640px;
-  animation: panelIn 0.22s ease;
 }
 
 .panel.active {
   display: block;
-}
-
-@keyframes panelIn {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 h2 {
