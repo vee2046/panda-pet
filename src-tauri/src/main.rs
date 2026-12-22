@@ -1056,13 +1056,21 @@ async fn check_update(app: AppHandle) -> Result<update::UpdateInfo, String> {
 #[tauri::command]
 async fn download_update(app: AppHandle, url: String) -> Result<String, String> {
     let handle = app.clone();
-    update::download_and_install(&url, move |downloaded, total| {
+    let path = update::download_and_install(&url, move |downloaded, total| {
         let _ = handle.emit(
             "update:progress",
             json!({ "downloaded": downloaded, "total": total }),
         );
     })
-    .await
+    .await?;
+
+    // 安装器要覆盖正在运行的程序，等它起来后自动退出，省得用户再手动关
+    let quit = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        quit.exit(0);
+    });
+    Ok(path)
 }
 
 #[tauri::command]

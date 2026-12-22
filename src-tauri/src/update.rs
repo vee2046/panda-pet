@@ -162,6 +162,34 @@ where
         return Err("下载到的安装包不完整".into());
     }
 
-    open::that(&file).map_err(|error| format!("启动安装程序失败：{error}"))?;
+    // 确认下到的是真正的 Windows 可执行文件（PE 头 MZ），避免把错误页当安装包启动
+    let mut head = [0u8; 2];
+    {
+        use std::io::Read;
+        let mut reader =
+            std::fs::File::open(&file).map_err(|error| format!("读取安装包失败：{error}"))?;
+        reader
+            .read_exact(&mut head)
+            .map_err(|error| format!("读取安装包失败：{error}"))?;
+    }
+    if &head != b"MZ" {
+        return Err("下载到的不是有效的安装包".into());
+    }
+
+    launch_installer(&file).map_err(|error| format!("启动安装程序失败：{error}"))?;
     Ok(file.to_string_lossy().into_owned())
+}
+
+/// 直接创建进程启动安装包。
+///
+/// 不能用 ShellExecute / `open::that`：那是按「.exe 文件关联」去打开文件，
+/// 一旦关联被浏览器之类的程序抢占，就会弹出「你要如何打开此文件」而不是运行安装包。
+#[cfg(target_os = "windows")]
+fn launch_installer(file: &std::path::Path) -> std::io::Result<()> {
+    std::process::Command::new(file).spawn().map(|_| ())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn launch_installer(file: &std::path::Path) -> std::io::Result<()> {
+    open::that(file)
 }
