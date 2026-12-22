@@ -12,8 +12,8 @@
 
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
-| `PandaPet-Setup-*.exe` | 约 4MB | 安装版（推荐），可选安装目录，创建桌面与开始菜单快捷方式 |
-| `PandaPet-Portable-*.exe` | 约 7MB | 免安装便携版，双击即用 |
+| `PandaPet-Setup-*.exe` | 约 4.1MB | 安装版（推荐），可选安装目录，创建桌面与开始菜单快捷方式 |
+| `PandaPet-Portable-*.exe` | 约 7.3MB | 免安装便携版，双击即用 |
 
 > 未做代码签名，Windows SmartScreen 提示「未知发布者」时点「更多信息 → 仍要运行」即可。
 
