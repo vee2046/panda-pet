@@ -18,6 +18,7 @@ use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder,
 };
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 const REPO_URL: &str = "https://github.com/vee2046/panda-pet";
@@ -74,6 +75,7 @@ fn build_state(app: &AppHandle) -> AppState {
         media_path: config.media_path(&shared.store.media_dir),
         config,
         history,
+        autostart: app.autolaunch().is_enabled().unwrap_or(false),
     }
 }
 
@@ -629,9 +631,15 @@ fn show_update_dialog(app: &AppHandle) {
                         }
                         match setup_url.clone() {
                             Some(url) => {
-                                let handle = handle.clone();
+                                let progress = handle.clone();
                                 tauri::async_runtime::spawn(async move {
-                                    match update::download_and_install(&url).await {
+                                    let emit = move |downloaded: u64, total: u64| {
+                                        let _ = progress.emit(
+                                            "update:progress",
+                                            json!({ "downloaded": downloaded, "total": total }),
+                                        );
+                                    };
+                                    match update::download_and_install(&url, emit).await {
                                         Ok(_) => handle.exit(0),
                                         Err(_) => {
                                             let _ = open::that(page_url.clone());
@@ -1046,8 +1054,30 @@ async fn check_update(app: AppHandle) -> Result<update::UpdateInfo, String> {
 }
 
 #[tauri::command]
-async fn download_update(url: String) -> Result<String, String> {
-    update::download_and_install(&url).await
+async fn download_update(app: AppHandle, url: String) -> Result<String, String> {
+    let handle = app.clone();
+    update::download_and_install(&url, move |downloaded, total| {
+        let _ = handle.emit(
+            "update:progress",
+            json!({ "downloaded": downloaded, "total": total }),
+        );
+    })
+    .await
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<AppState, String> {
+    let manager = app.autolaunch();
+    let result = if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
+    result.map_err(|error| format!("设置开机启动失败：{error}"))?;
+    Ok(save_patch(
+        &app,
+        json!({ "startup": { "autostart": enabled } }),
+    ))
 }
 
 #[tauri::command]
@@ -1079,6 +1109,10 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             let handle = app.handle().clone();
             let data_dir = handle
@@ -1138,6 +1172,7 @@ fn main() {
             quit_app,
             check_update,
             download_update,
+            set_autostart,
             goodbye,
             hide_pet
         ])

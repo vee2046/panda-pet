@@ -113,7 +113,11 @@ pub async fn check(current: &str) -> Result<UpdateInfo, String> {
 }
 
 /// 下载 Windows 安装包到临时目录并启动它；非 Windows 平台交给发布页处理。
-pub async fn download_and_install(url: &str) -> Result<String, String> {
+/// 下载过程中通过 on_progress 回调上报已下载字节数与总字节数。
+pub async fn download_and_install<F>(url: &str, mut on_progress: F) -> Result<String, String>
+where
+    F: FnMut(u64, u64),
+{
     if !url.starts_with("https://") {
         return Err("下载地址不合法".into());
     }
@@ -125,7 +129,7 @@ pub async fn download_and_install(url: &str) -> Result<String, String> {
         .timeout(Duration::from_secs(300))
         .build()
         .map_err(|error| format!("初始化请求失败：{error}"))?;
-    let response = client
+    let mut response = client
         .get(url)
         .header(reqwest::header::USER_AGENT, USER_AGENT)
         .send()
@@ -134,16 +138,30 @@ pub async fn download_and_install(url: &str) -> Result<String, String> {
     if !response.status().is_success() {
         return Err(format!("下载失败：HTTP {}", response.status().as_u16()));
     }
-    let bytes = response
-        .bytes()
+
+    let total = response.content_length().unwrap_or(0);
+    let file = std::env::temp_dir().join("PandaPet-Setup-update.exe");
+    let mut handle =
+        std::fs::File::create(&file).map_err(|error| format!("创建下载文件失败：{error}"))?;
+    let mut downloaded: u64 = 0;
+    on_progress(0, total);
+
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|error| format!("下载中断：{error}"))?;
-    if bytes.len() < 512 * 1024 {
+        .map_err(|error| format!("下载中断：{error}"))?
+    {
+        std::io::Write::write_all(&mut handle, &chunk)
+            .map_err(|error| format!("写入安装包失败：{error}"))?;
+        downloaded += chunk.len() as u64;
+        on_progress(downloaded, total);
+    }
+    drop(handle);
+
+    if downloaded < 512 * 1024 {
         return Err("下载到的安装包不完整".into());
     }
 
-    let file = std::env::temp_dir().join("PandaPet-Setup-update.exe");
-    std::fs::write(&file, &bytes).map_err(|error| format!("保存安装包失败：{error}"))?;
     open::that(&file).map_err(|error| format!("启动安装程序失败：{error}"))?;
     Ok(file.to_string_lossy().into_owned())
 }

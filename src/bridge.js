@@ -25,10 +25,11 @@
     return next;
   }
 
-  function subscribe(name, callback) {
+  // adapt = false 时原样透传 payload（例如下载进度这类非 AppState 的事件）
+  function subscribe(name, callback, adapt = true) {
     let unlisten = null;
     let stopped = false;
-    listen(name, (event) => callback(adaptState(event.payload))).then((fn) => {
+    listen(name, (event) => callback(adapt ? adaptState(event.payload) : event.payload)).then((fn) => {
       if (stopped) fn();
       else unlisten = fn;
     });
@@ -41,6 +42,7 @@
   window.petApi = {
     getState: async () => adaptState(await invoke('get_state')),
     onState: (callback) => subscribe('state:update', callback),
+    onUpdateProgress: (callback) => subscribe('update:progress', (payload) => callback(payload), false),
     onCompliment: (callback) => subscribe('pet:compliment', (payload) => callback(payload)),
     onComplimentPending: (callback) =>
       subscribe('pet:compliment-pending', () => callback()),
@@ -52,6 +54,7 @@
     setPreset: async (preset) => adaptState(await invoke('set_preset', { preset })),
     applyHistory: async (file) => adaptState(await invoke('apply_history', { file })),
     clearHistory: async () => adaptState(await invoke('clear_history')),
+    setAutostart: async (enabled) => adaptState(await invoke('set_autostart', { enabled })),
     testAi: (draft) => invoke('test_ai', { draft }),
     askCompliment: () => invoke('ask_compliment'),
     goodbye: () => invoke('goodbye'),

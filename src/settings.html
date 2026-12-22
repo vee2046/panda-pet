@@ -19,6 +19,7 @@
         <nav id="nav">
           <button class="nav-item active" data-tab="look" type="button">外观形象</button>
           <button class="nav-item" data-tab="size" type="button">显示尺寸</button>
+          <button class="nav-item" data-tab="startup" type="button">启动</button>
           <button class="nav-item" data-tab="ai" type="button">暖心话</button>
           <button class="nav-item" data-tab="about" type="button">关于</button>
         </nav>
@@ -112,6 +113,24 @@
           </div>
 
           <p class="hint">也可以直接拖动桌面熊猫右下角的小三角来调整大小。</p>
+        </section>
+
+        <section class="panel" data-panel="startup">
+          <h2>启动</h2>
+          <p class="sub">控制熊猫崽崽是否随系统启动，开机后自动出现在桌面上。</p>
+
+          <div class="card switch-row">
+            <div>
+              <b>开机自动启动</b>
+              <small>登录后自动回到桌面，不抢焦点</small>
+            </div>
+            <label class="switch">
+              <input id="autostart" type="checkbox" />
+              <span></span>
+            </label>
+          </div>
+
+          <p class="hint" id="autostartHint">跟随当前系统登录项，卸载后会自动移除。</p>
         </section>
 
         <section class="panel" data-panel="ai">
@@ -208,6 +227,10 @@
                 <button id="checkUpdate" class="btn" type="button">检查更新</button>
                 <button id="downloadUpdate" class="btn primary" type="button" hidden>下载并安装</button>
               </div>
+            </div>
+            <div class="update-progress" id="updateProgress" hidden>
+              <div class="update-bar"><i id="updateBar"></i></div>
+              <span id="updatePercent" class="mono">0%</span>
             </div>
           </div>
 

@@ -21,6 +21,8 @@ const els = {
   widthInput: $('widthInput'),
   heightInput: $('heightInput'),
   widthRange: $('widthRange'),
+  autostart: $('autostart'),
+  autostartHint: $('autostartHint'),
   aiEnabled: $('aiEnabled'),
   interval: $('interval'),
   scheduleModes: $('scheduleModes'),
@@ -37,6 +39,9 @@ const els = {
   checkUpdate: $('checkUpdate'),
   downloadUpdate: $('downloadUpdate'),
   updateLine: $('updateLine'),
+  updateProgress: $('updateProgress'),
+  updateBar: $('updateBar'),
+  updatePercent: $('updatePercent'),
   openRepo: $('openRepo'),
   dataDir: $('dataDir'),
   aboutVersion: $('aboutVersion')
@@ -76,6 +81,7 @@ function applyState(next) {
 
   syncSizeFields();
   syncAiFields();
+  syncStartup();
   renderPresets();
   renderHistory();
   if (mediaChanged) renderPreview();
@@ -98,6 +104,29 @@ function syncAiFields() {
   if (document.activeElement !== els.model) els.model.value = ai.model;
   renderSchedule();
 }
+
+/* ------------------------------------------------ 开机自启 */
+
+function syncStartup() {
+  els.autostart.checked = Boolean(state.autostart);
+}
+
+els.autostart.addEventListener('change', async () => {
+  const enabled = els.autostart.checked;
+  els.autostart.disabled = true;
+  els.autostartHint.textContent = '正在写入系统登录项…';
+  try {
+    applyState(await window.petApi.setAutostart(enabled));
+    els.autostartHint.textContent = enabled
+      ? '已开启：下次登录系统时自动启动。'
+      : '已关闭：不再随系统自动启动。';
+  } catch (error) {
+    els.autostart.checked = !enabled;
+    els.autostartHint.textContent = `设置失败：${(error && error.message) || error}`;
+  } finally {
+    els.autostart.disabled = false;
+  }
+});
 
 /* ------------------------------------------------ 提醒方式：间隔 / 整点 */
 
@@ -448,6 +477,28 @@ els.sayNow.addEventListener('click', async () => {
 
 let updateInfo = null;
 
+/** 下载进度：服务端没给总大小时只显示已下载的体积 */
+function showProgress(downloaded, total) {
+  els.updateProgress.hidden = false;
+  if (total > 0) {
+    const percent = clamp(Math.floor((downloaded / total) * 100), 0, 100);
+    els.updateProgress.classList.remove('is-unknown');
+    els.updateBar.style.width = `${percent}%`;
+    els.updatePercent.textContent = `${percent}%`;
+  } else {
+    els.updateProgress.classList.add('is-unknown');
+    els.updateBar.style.width = '100%';
+    els.updatePercent.textContent = `${(downloaded / 1024 / 1024).toFixed(1)} MB`;
+  }
+}
+
+function resetProgress() {
+  els.updateProgress.hidden = true;
+  els.updateProgress.classList.remove('is-unknown');
+  els.updateBar.style.width = '0%';
+  els.updatePercent.textContent = '0%';
+}
+
 function aboutNavItem() {
   return document.querySelector('.nav-item[data-tab="about"]');
 }
@@ -458,6 +509,7 @@ function setUpdateStatus(status, info) {
   if (status === 'checking') {
     els.updateLine.textContent = '正在检查最新版本…';
     els.downloadUpdate.hidden = true;
+    resetProgress();
     return;
   }
   if (status === 'error') {
@@ -496,15 +548,25 @@ els.downloadUpdate.addEventListener('click', async () => {
   if (!updateInfo || !updateInfo.hasUpdate) return;
   els.downloadUpdate.disabled = true;
   els.updateLine.textContent = '正在下载新版本，完成后会自动启动安装…';
+  showProgress(0, 0);
   try {
     await window.petApi.downloadUpdate(updateInfo.setupUrl || updateInfo.pageUrl);
+    els.updateProgress.classList.remove('is-unknown');
+    els.updateBar.style.width = '100%';
+    els.updatePercent.textContent = '100%';
     els.updateLine.textContent = '安装程序已启动，按提示完成更新即可。';
   } catch (error) {
+    resetProgress();
     els.updateLine.textContent = '无法自动安装，已为你打开下载页面。';
     window.petApi.openExternal(updateInfo.pageUrl);
   } finally {
     els.downloadUpdate.disabled = false;
   }
+});
+
+window.petApi.onUpdateProgress((payload) => {
+  if (!payload) return;
+  showProgress(Number(payload.downloaded) || 0, Number(payload.total) || 0);
 });
 
 /* ------------------------------------------------ 其它 */

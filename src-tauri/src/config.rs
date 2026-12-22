@@ -140,6 +140,19 @@ impl Default for BubbleConfig {
     }
 }
 
+/// 启动相关设置
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StartupConfig {
+    pub autostart: bool,
+}
+
+impl Default for StartupConfig {
+    fn default() -> Self {
+        Self { autostart: false }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
@@ -147,6 +160,7 @@ pub struct Config {
     pub media: MediaConfig,
     pub ai: AiConfig,
     pub bubble: BubbleConfig,
+    pub startup: StartupConfig,
 }
 
 impl Config {
@@ -243,6 +257,8 @@ pub struct AppState {
     pub data_dir: String,
     pub media_path: Option<String>,
     pub history: Vec<HistoryView>,
+    /// 开机自启的实际状态（以系统为准）
+    pub autostart: bool,
 }
 
 /// 把 patch 深度合并进 base（对象递归合并，其余直接覆盖）。

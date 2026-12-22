@@ -1,7 +1,7 @@
 {
   "name": "panda-pet",
   "productName": "PandaPet",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "熊猫崽崽 - 一只会用 AI 说暖心话的大熊猫幼崽桌宠 / A panda cub desktop pet that comforts you with AI-generated warm words.",
   "author": {
