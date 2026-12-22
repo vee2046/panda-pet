@@ -632,8 +632,15 @@ fn show_update_dialog(app: &AppHandle) {
                                     };
                                     match update::download_and_install(&url, emit).await {
                                         Ok(_) => handle.exit(0),
-                                        Err(_) => {
+                                        Err(error) => {
                                             let _ = open::that(page_url.clone());
+                                            handle
+                                                .dialog()
+                                                .message(format!(
+                                                    "自动安装失败：{error}\n\n已为你打开下载页面，可手动下载安装。"
+                                                ))
+                                                .title("检查更新")
+                                                .show(|_| {});
                                         }
                                     }
                                 });

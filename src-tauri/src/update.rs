@@ -114,9 +114,9 @@ pub async fn check(current: &str) -> Result<UpdateInfo, String> {
 
 /// 下载 Windows 安装包到临时目录并启动它；非 Windows 平台交给发布页处理。
 /// 下载过程中通过 on_progress 回调上报已下载字节数与总字节数。
-pub async fn download_and_install<F>(url: &str, mut on_progress: F) -> Result<String, String>
+pub async fn download_and_install<F>(url: &str, on_progress: F) -> Result<String, String>
 where
-    F: FnMut(u64, u64),
+    F: Fn(u64, u64) + Send + Sync + 'static,
 {
     if !url.starts_with("https://") {
         return Err("下载地址不合法".into());
@@ -125,41 +125,35 @@ where
         return Err("当前系统请到发布页手动下载".into());
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(300))
-        .build()
-        .map_err(|error| format!("初始化请求失败：{error}"))?;
-    let mut response = client
-        .get(url)
-        .header(reqwest::header::USER_AGENT, USER_AGENT)
-        .send()
-        .await
-        .map_err(|error| format!("下载失败：{error}"))?;
-    if !response.status().is_success() {
-        return Err(format!("下载失败：HTTP {}", response.status().as_u16()));
-    }
-
-    let total = response.content_length().unwrap_or(0);
     let file = std::env::temp_dir().join("PandaPet-Setup-update.exe");
-    let mut handle =
-        std::fs::File::create(&file).map_err(|error| format!("创建下载文件失败：{error}"))?;
-    let mut downloaded: u64 = 0;
-    on_progress(0, total);
+    let progress = std::sync::Arc::new(on_progress);
 
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| format!("下载中断：{error}"))?
-    {
-        std::io::Write::write_all(&mut handle, &chunk)
-            .map_err(|error| format!("写入安装包失败：{error}"))?;
-        downloaded += chunk.len() as u64;
-        on_progress(downloaded, total);
+    // 先用自带的 HTTP 客户端流式下载（能显示进度），失败再退回系统下载：
+    // 系统下载走 Windows 的网络栈，能吃到系统代理和系统证书，代理环境里更稳。
+    if let Err(error) = download_stream(url, &file, progress.as_ref()).await {
+        #[cfg(target_os = "windows")]
+        {
+            let target = file.clone();
+            let source = url.to_string();
+            let reporter = progress.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                download_with_system(&source, &target, |downloaded, total| {
+                    reporter(downloaded, total);
+                })
+            })
+            .await
+            .map_err(|join| format!("{error}；改用系统下载失败：{join}"))?;
+            result.map_err(|fallback| format!("{error}；改用系统下载仍然失败：{fallback}"))?;
+        }
+        #[cfg(not(target_os = "windows"))]
+        return Err(error);
     }
-    drop(handle);
 
-    if downloaded < 512 * 1024 {
-        return Err("下载到的安装包不完整".into());
+    let size = std::fs::metadata(&file)
+        .map(|meta| meta.len())
+        .map_err(|error| format!("读取安装包失败：{error}"))?;
+    if size < 512 * 1024 {
+        return Err(format!("下载到的安装包不完整（{size} 字节）"));
     }
 
     // 确认下到的是真正的 Windows 可执行文件（PE 头 MZ），避免把错误页当安装包启动
@@ -178,6 +172,98 @@ where
 
     launch_installer(&file).map_err(|error| format!("启动安装程序失败：{error}"))?;
     Ok(file.to_string_lossy().into_owned())
+}
+
+/// 自带的 HTTP 客户端下载：流式写入临时文件，边下边报进度。
+async fn download_stream<F>(url: &str, file: &std::path::Path, on_progress: &F) -> Result<(), String>
+where
+    F: Fn(u64, u64) + ?Sized,
+{
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|error| format!("初始化下载失败：{error}"))?;
+    let mut response = client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .send()
+        .await
+        .map_err(|error| format!("下载失败：{error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("下载失败：HTTP {}", response.status().as_u16()));
+    }
+
+    let total = response.content_length().unwrap_or(0);
+    let mut handle =
+        std::fs::File::create(file).map_err(|error| format!("创建下载文件失败：{error}"))?;
+    let mut downloaded: u64 = 0;
+    on_progress(0, total);
+
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| format!("下载中断：{error}"))?
+    {
+        std::io::Write::write_all(&mut handle, &chunk)
+            .map_err(|error| format!("写入安装包失败：{error}"))?;
+        downloaded += chunk.len() as u64;
+        on_progress(downloaded, total);
+    }
+    drop(handle);
+
+    if downloaded < 512 * 1024 {
+        return Err(format!("下载到的安装包不完整（{downloaded} 字节）"));
+    }
+    Ok(())
+}
+
+/// 用系统自带的 PowerShell 下载：走 Windows 网络栈（系统代理、系统证书）。
+/// 拿不到总字节数，所以只按已下载体积报进度。
+#[cfg(target_os = "windows")]
+fn download_with_system<F>(url: &str, file: &std::path::Path, mut on_progress: F) -> Result<u64, String>
+where
+    F: FnMut(u64, u64),
+{
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let _ = std::fs::remove_file(file);
+    let script = format!(
+        "$ProgressPreference='SilentlyContinue';[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;Invoke-WebRequest -UseBasicParsing -Uri '{}' -OutFile '{}'",
+        url.replace('\'', "''"),
+        file.to_string_lossy().replace('\'', "''"),
+    );
+
+    let mut child = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|error| format!("启动系统下载失败：{error}"))?;
+
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| format!("等待系统下载失败：{error}"))?
+        {
+            if !status.success() {
+                return Err("系统下载返回失败".into());
+            }
+            break;
+        }
+        let size = std::fs::metadata(file).map(|meta| meta.len()).unwrap_or(0);
+        on_progress(size, 0);
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    let size = std::fs::metadata(file)
+        .map_err(|error| format!("读取安装包失败：{error}"))?
+        .len();
+    if size < 512 * 1024 {
+        return Err(format!("下载到的安装包不完整（{size} 字节）"));
+    }
+    on_progress(size, size);
+    Ok(size)
 }
 
 /// 直接创建进程启动安装包。

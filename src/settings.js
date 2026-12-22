@@ -557,8 +557,9 @@ els.downloadUpdate.addEventListener('click', async () => {
     els.updateLine.textContent = '安装程序已启动，按提示完成更新即可。';
   } catch (error) {
     resetProgress();
-    els.updateLine.textContent = '无法自动安装，已为你打开下载页面。';
-    window.petApi.openExternal(updateInfo.pageUrl);
+    const reason = (error && (error.message || error)) || '未知错误';
+    els.updateLine.textContent = `自动安装失败：${reason}（已为你打开下载页）`;
+    window.petApi.openExternal(updateInfo.setupUrl || updateInfo.pageUrl);
   } finally {
     els.downloadUpdate.disabled = false;
   }
