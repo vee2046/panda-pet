@@ -256,16 +256,7 @@ async fn do_speak(app: &AppHandle) -> Result<(), String> {
         let _ = win.emit("pet:compliment", json!({ "text": text }));
     }
 
-    let seconds = (5.0 + text.chars().count() as f64 * 0.4).clamp(8.0, 22.0);
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
-        handle
-            .state::<AppShared>()
-            .bubble_visible
-            .store(false, Ordering::Relaxed);
-    });
-
+    // 气泡不再自动消失：留着直到用户点熊猫道别、隐藏桌宠，或下一句替换掉
     Ok(())
 }
 

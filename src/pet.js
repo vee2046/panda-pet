@@ -9,7 +9,6 @@ const MIN_WIDTH = 210;
 const MAX_WIDTH = 1050;
 
 let state = null;
-let bubbleTimer = null;
 let goodbyeTimer = null;
 let dragging = false;
 let dragMoved = false;
@@ -83,32 +82,26 @@ function showBubble() {
 }
 
 function hideBubble() {
-  clearTimeout(bubbleTimer);
-  bubbleTimer = null;
   bubble.classList.remove('is-visible', 'is-pending');
   document.body.classList.remove('has-bubble');
   window.petApi.setBubbleVisible(false);
 }
 
 function showPending() {
-  clearTimeout(bubbleTimer);
-  bubbleTimer = null;
   bubble.classList.add('is-pending');
   bubbleText.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>';
   showBubble();
 }
 
-function showText(text, secondsOverride) {
+// 气泡一直留着，只有点击熊猫（道别收起）、托盘隐藏或下一句替换时才消失
+function showText(text) {
   const value = String(text || '').trim();
   if (!value) return;
-  clearTimeout(bubbleTimer);
   clearTimeout(goodbyeTimer);
   goodbyeTimer = null;
   bubble.classList.remove('is-pending');
   bubbleText.textContent = value;
   showBubble();
-  const seconds = secondsOverride || clamp(5 + Array.from(value).length * 0.4, 8, 22);
-  bubbleTimer = setTimeout(hideBubble, seconds * 1000);
 }
 
 /* ---------------------------------------------- 说再见 */
@@ -120,7 +113,7 @@ async function sayGoodbye() {
   try {
     const text = await window.petApi.goodbye();
     if (!text) return;
-    showText(text, GOODBYE_SECONDS);
+    showText(text);
     // 说完连熊猫一起收起来，下一次冒泡时间到了再自己回来
     clearTimeout(goodbyeTimer);
     goodbyeTimer = setTimeout(() => {
